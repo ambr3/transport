@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-bg="grid">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Offline — Seclusa Transport</title>
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
+  <script src="static/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="static/css/seclusa-base.css">
+  <link rel="stylesheet" href="static/css/app.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="static/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
+</head>
+<body>
+  <main class="wrap">
+    <h1>You are offline</h1>
+    <p>
+      The Seclusa Transport shell stays on this device, but live plane, bus, and train
+      positions are paused until the local proxy and network are reachable again.
+    </p>
+    <p><a href="./">Return to the map</a></p>
+    <footer class="offline-foot">
+      <p class="site-credits">
+        <a href="LICENSE.txt">GPL-3.0</a>
+        · <span id="app-version">v0.1.1</span>
+        · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
+        <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
+          <clipPath id="offline-uk-clip"><rect width="60" height="30" /></clipPath>
+          <g clip-path="url(#offline-uk-clip)">
+            <rect width="60" height="30" fill="#012169" />
+            <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6" />
+            <path d="M0,0 L60,30 M60,0 L0,30" stroke="#C8102E" stroke-width="4" />
+            <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10" />
+            <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6" />
+          </g>
+        </svg>
+      </p>
+    </footer>
+  </main>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" role="img" aria-label="Seclusa Transport">
+  <rect width="1024" height="1024" rx="200" fill="#ffffff"/>
+  <g fill="#0a0a0a">
+    <!-- Map pin silhouette (mathematically tangent at 24 deg below horizontal) -->
+    <path d="M 314.7 463.8 A 216 216 0 1 1 709.3 463.8 C 662.5 568.9 560 660 512 718 C 464 660 361.5 568.9 314.7 463.8 Z"/>
+    <!-- White inner cutout -->
+    <circle cx="512" cy="376" r="136" fill="#ffffff"/>
+    <!-- Bold live-tracking navigation arrow inside pin -->
+    <g transform="translate(506 382) rotate(42)">
+      <path d="M 0 -92 L 72 68 L 0 32 L -72 68 Z" fill="#0a0a0a"/>
+    </g>
+    <!-- Transit route line with three station nodes -->
+    <line x1="232" y1="812" x2="792" y2="812" stroke="#0a0a0a" stroke-width="46" stroke-linecap="round"/>
+    <circle cx="232" cy="812" r="56"/>
+    <circle cx="232" cy="812" r="26" fill="#ffffff"/>
+    <circle cx="512" cy="812" r="46"/>
+    <circle cx="792" cy="812" r="56"/>
+    <circle cx="792" cy="812" r="26" fill="#ffffff"/>
+  </g>
+</svg>

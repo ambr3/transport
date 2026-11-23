@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-bg="grid">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="description" content="Privacy-focused live UK plane, bus, and train map served locally on this device.">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
+  <meta name="version" content="0.1.1">
+
+  <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
+  <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
+
+  <!--
+    Strict same-origin CSP: browser connects only to 127.0.0.1 ('self').
+    OpenStreetMap tiles and transport feeds pass through the local Python proxy.
+    No inline scripts, no inline styles, no third-party hosts.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
+
+  <title>Seclusa Transport</title>
+
+  <script src="static/js/theme-boot.js"></script>
+  <link rel="stylesheet" href="static/css/seclusa-base.css">
+  <link rel="stylesheet" href="static/css/app.css">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="static/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="static/icons/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
+</head>
+<body class="map-page">
+
+<div class="app-shell">
+  <!-- Full-viewport OpenStreetMap slippy-tile + Canvas vehicle map -->
+  <div
+    class="map-stage"
+    id="map-stage"
+    tabindex="0"
+    role="application"
+    aria-label="OpenStreetMap UK transport map. Use arrow keys to pan, plus or minus to zoom, 0 to reset to UK."
+  >
+    <canvas class="map-tiles" id="map-tiles" aria-hidden="true"></canvas>
+    <canvas class="map-vehicles" id="map-vehicles" aria-hidden="true"></canvas>
+  </div>
+
+  <!-- Top floating HUD: brand, search, transport mode toggles -->
+  <header class="hud-top">
+    <div class="hud-card">
+      <div class="hud-bar">
+        <div class="hud-brand">
+          <h1 class="brand-title">Seclusa Transport</h1>
+          <span class="region-tag">UK</span>
+        </div>
+        <div class="hud-actions">
+          <button
+            type="button"
+            class="pill-btn"
+            id="btn-sources"
+            aria-haspopup="dialog"
+            aria-controls="sheet-sources"
+            aria-expanded="false"
+          >Sources</button>
+          <button
+            type="button"
+            class="pill-btn pill-btn--accent"
+            id="btn-theme"
+            aria-haspopup="dialog"
+            aria-controls="sheet-theme"
+            aria-expanded="false"
+          >Theme</button>
+        </div>
+      </div>
+
+      <div class="search-wrap" id="search-wrap">
+        <label class="sr-only" for="search-input">Search for a flight, bus, train, station, or UK place</label>
+        <input
+          type="search"
+          id="search-input"
+          class="search-input"
+          placeholder="Search flight, bus, train, station, or airport…"
+          autocomplete="off"
+          spellcheck="false"
+          aria-autocomplete="list"
+          aria-controls="search-results"
+          aria-expanded="false"
+        >
+        <button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
+        <div class="search-dropdown" id="search-results" role="listbox" aria-label="Search results" hidden></div>
+      </div>
+
+      <div class="controls-row">
+        <div class="mode-group" role="group" aria-label="Transport modes">
+          <button type="button" class="mode-chip" data-mode="all" aria-pressed="false">All</button>
+          <button type="button" class="mode-chip mode-chip--plane" data-mode="plane" aria-pressed="false">
+            <span class="mode-dot mode-dot--plane" aria-hidden="true"></span>Plane
+          </button>
+          <button type="button" class="mode-chip mode-chip--bus" data-mode="bus" aria-pressed="false">
+            <span class="mode-dot mode-dot--bus" aria-hidden="true"></span>Bus
+          </button>
+          <button type="button" class="mode-chip mode-chip--train" data-mode="train" aria-pressed="false">
+            <span class="mode-dot mode-dot--train" aria-hidden="true"></span>Train
+          </button>
+        </div>
+
+        <div class="live-controls" id="live-controls" hidden>
+          <button type="button" class="mini-btn" id="btn-refresh" title="Refresh now">Refresh</button>
+          <button type="button" class="mini-btn" id="btn-pause" aria-pressed="false" title="Pause or resume updates">Pause</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="status-pill" id="status-pill" role="status" aria-live="polite">
+      Select Plane, Bus, Train, or All to show transport on the map.
+    </div>
+  </header>
+
+  <!-- Zoom and UK overview controls -->
+  <div class="map-controls" role="group" aria-label="Map zoom controls">
+    <button type="button" class="map-ctrl-btn" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
+    <button type="button" class="map-ctrl-btn" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
+    <button type="button" class="map-ctrl-btn map-ctrl-btn--text" id="btn-reset-uk" aria-label="Reset map to United Kingdom" title="Reset to UK (0)">UK</button>
+  </div>
+
+  <!-- Vehicle detail card (opens when a plane, bus, or train is selected) -->
+  <aside
+    class="vehicle-card"
+    id="vehicle-card"
+    aria-label="Selected transport details"
+    aria-live="polite"
+    hidden
+  >
+    <div class="card-head">
+      <div class="card-head-main">
+        <span class="card-mode-badge" id="card-mode-badge">Plane</span>
+        <div class="card-titles">
+          <h2 class="card-title" id="card-title">—</h2>
+          <p class="card-subtitle" id="card-subtitle"></p>
+        </div>
+      </div>
+      <button type="button" class="card-close" id="btn-card-close" aria-label="Close vehicle card">×</button>
+    </div>
+
+    <p class="card-notice" id="card-notice" hidden></p>
+
+    <dl class="card-fields" id="card-fields"></dl>
+
+    <div class="card-meta">
+      <div class="card-meta-row">
+        <span class="card-meta-label">Position</span>
+        <span class="card-meta-value" id="card-coords">—</span>
+      </div>
+      <div class="card-meta-row">
+        <span class="card-meta-label">Updated</span>
+        <span class="card-meta-value" id="card-updated">—</span>
+      </div>
+      <div class="card-meta-row">
+        <span class="card-meta-label">Source</span>
+        <span class="card-meta-value" id="card-source">—</span>
+      </div>
+    </div>
+
+    <div class="card-actions">
+      <button type="button" class="btn" id="btn-follow" aria-pressed="false">Follow</button>
+      <button type="button" class="btn" id="btn-recentre">Recentre</button>
+    </div>
+  </aside>
+
+  <!-- Footer: GPL-3.0 + version + Made with love, and map/data attribution -->
+  <footer class="map-footer" aria-label="App licence and map attribution">
+    <p class="footer-pill site-credits">
+      <a href="LICENSE.txt">GPL-3.0</a>
+      · <span id="app-version">v0.1.1</span>
+      · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
+      <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
+        <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
+        <g clip-path="url(#footer-uk-clip)">
+          <rect width="60" height="30" fill="#012169" />
+          <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6" />
+          <path d="M0,0 L60,30 M60,0 L0,30" stroke="#C8102E" stroke-width="4" />
+          <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10" />
+          <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6" />
+        </g>
+      </svg>
+    </p>
+    <p class="footer-pill attribution" aria-label="Map and data sources">
+      <span>Map © OpenStreetMap contributors</span>
+      <span class="attr-sep" id="attr-sep" hidden>·</span>
+      <span id="source-badge" hidden></span>
+    </p>
+  </footer>
+</div>
+
+<!-- Scrim & modal sheets -->
+<div class="scrim" id="scrim" hidden></div>
+
+<section
+  class="sheet"
+  id="sheet-theme"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="sheet-theme-title"
+  hidden
+>
+  <div class="sheet-head">
+    <h2 class="sheet-title" id="sheet-theme-title">Theme</h2>
+    <button type="button" class="sheet-close" data-close-sheet="sheet-theme" aria-label="Close Theme">×</button>
+  </div>
+  <p class="sheet-label">Appearance</p>
+  <div class="sheet-mode-row" role="radiogroup" aria-label="Colour mode">
+    <button class="theme-chip" type="button" role="radio" data-theme-opt="system" aria-checked="false">System</button>
+    <button class="theme-chip" type="button" role="radio" data-theme-opt="light" aria-checked="false">Light</button>
+    <button class="theme-chip" type="button" role="radio" data-theme-opt="dark" aria-checked="false">Dark</button>
+  </div>
+  <p class="sheet-hint">
+    Dark mode dims the OpenStreetMap layer while keeping plane, bus, and train markers crisp.
+  </p>
+</section>
+
+<section
+  class="sheet sheet--wide"
+  id="sheet-sources"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="sheet-sources-title"
+  hidden
+>
+  <div class="sheet-head">
+    <h2 class="sheet-title" id="sheet-sources-title">Sources, Licences &amp; Privacy</h2>
+    <button type="button" class="sheet-close" data-close-sheet="sheet-sources" aria-label="Close Sources, Licences and Privacy">×</button>
+  </div>
+
+  <div class="sheet-block">
+    <p class="sheet-label">What is turned on right now</p>
+    <p class="source-status-line">
+      <strong>Active live feeds:</strong> <span id="sources-feed-name">None switched on yet</span>
+    </p>
+    <p class="sheet-hint">
+      Nothing is looked up until you tap <strong>Plane</strong>, <strong>Bus</strong>, <strong>Train</strong>, or <strong>All</strong>. This app itself is free, open-source software that anyone can read and share; the live maps and vehicle locations come straight from the public services below, each under its own free-to-use licence.
+    </p>
+  </div>
+
+  <div class="sheet-block">
+    <p class="sheet-label">Where everything comes from &amp; how it works</p>
+    <div class="source-cards">
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Map — OpenStreetMap</strong>
+          <span class="source-licence">Free open map</span>
+        </div>
+        <p class="source-desc">
+          The streets, towns, and coastlines come from OpenStreetMap, a free map of the world made by volunteers. This app only fetches the small squares of map you are looking at right now, and saves them on your own device for 14 days so you don’t have to fetch the same streets again. It never downloads whole towns or countries in the background.
+        </p>
+        <p class="source-credit">
+          Map © OpenStreetMap contributors — licensed under the Open Database License (ODbL 1.0, openstreetmap.org/copyright).
+        </p>
+      </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Planes (UK) — adsb.lol</strong>
+          <span class="source-licence">Free open data</span>
+        </div>
+        <p class="source-desc">
+          Aircraft broadcast public radio signals saying where they are, how high they are flying, and how fast they are moving. Volunteers across the country pick up those signals with small home aerials and share them openly on <strong>adsb.lol</strong>. To protect your privacy, this app asks for one big picture of the whole UK (at most once every 35 seconds) and then shows only the bit on your screen — so nobody knows which airport, town, or flight you zoomed in on. If you have your own little radio aerial at home, the app can read that directly without using the internet at all.
+        </p>
+        <p class="source-credit">
+          Aircraft data © adsb.lol contributors — licensed under the Open Database License (ODbL 1.0). Free daily fair-use limit applies; provided as-is and not for navigation. (If switched to adsb.fi instead, that service is for personal, non-commercial use only.)
+        </p>
+      </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Buses (England) — UK Bus Open Data Service</strong>
+          <span class="source-licence">UK Government open data</span>
+        </div>
+        <p class="source-desc">
+          Bus companies across England send their live bus locations to the UK Department for Transport’s free public bus service. Every 35 seconds (while Bus is turned on), this app fetches the whole-England picture, ignores any bus that hasn’t checked in for over 15 minutes, and picks out only the buses in the area you are looking at — so nobody sees which town, route, or bus stop you are checking. Covers England (plus English routes crossing into neighbouring countries); Scotland and Wales use separate services.
+        </p>
+        <p class="source-credit">
+          Contains public sector information licensed under the Open Government Licence v3.0. Source: Department for Transport (data.bus-data.dft.gov.uk). Independent app — not run by the government or any bus company.
+        </p>
+      </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Trains (Great Britain) — railinfo.uk</strong>
+          <span class="source-licence">Public rail data</span>
+        </div>
+        <p class="source-desc">
+          Passenger trains in Britain do not usually share a live GPS dot with the public. Instead, each train’s position is an <strong>estimate</strong> worked out between the last station or signal it passed and the next one it is due to reach — so the marker shows roughly where the train is along the line, not its exact spot. Every 30 seconds (while Train is turned on), this app fetches the whole-Britain picture from <strong>railinfo.uk</strong> and shows only the area on your screen, keeping your searches private.
+        </p>
+        <p class="source-credit">
+          Powered by National Rail Enquiries. Data source: Rail Delivery Group. Contains public sector information licensed under the Open Government Licence v3.0 (Network Rail open feeds). Shared via railinfo.uk (free fair-use service). Independent app — please check station boards before travelling.
+        </p>
+      </article>
+    </div>
+  </div>
+
+  <div class="sheet-block">
+    <p class="sheet-label">What stays private on your device</p>
+    <p class="sheet-hint">
+      No accounts, no logins, no adverts, and no tracking. Your device’s location (GPS) is switched off, so the app never knows where you are — type a place name whenever you want to jump somewhere. Because the app fetches whole-country snapshots and filters them on your own device, outside services never see which town, airport, station, bus, or flight you look at. Any places you search for are forgotten automatically after 3 days.
+    </p>
+  </div>
+
+  <div class="sheet-block">
+    <p class="sheet-label">What goes out over the internet</p>
+    <p class="sheet-hint">
+      Only the squares of map you look at on screen, plus the whole-UK plane, England bus, and Britain train snapshots — and only while you actually have those buttons switched on.
+    </p>
+  </div>
+
+  <div class="sheet-actions">
+    <button type="button" class="btn" id="btn-clear-recents">Clear recent searches</button>
+    <button type="button" class="btn danger" id="btn-clear-all">Clear all saved data</button>
+  </div>
+</section>
+
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+
+<script src="static/js/store.js"></script>
+<script src="static/js/theme.js"></script>
+<script src="static/js/geo.js"></script>
+<script src="static/js/search.js"></script>
+<script src="static/js/map.js"></script>
+<script src="static/js/app.js"></script>
+</body>
+</html>

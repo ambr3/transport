@@ -1,0 +1,281 @@
+/* Tests for the pure logic and static invariants in the Public Transport PWA.
+   Zero dependencies: run with `node --test test/`. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const appRoot = join(here, "..");
+const jsDir = join(appRoot, "static", "js");
+
+function load(file, extra = {}) {
+  const source = readFileSync(join(jsDir, file), "utf8");
+  const win = { ...extra };
+  new Function("window", source)(win);
+  return win;
+}
+
+/* ------------------------------------------------------------------ theme */
+
+const { Theme } = load("theme.js", {
+  Store: { getTheme: () => "system", setTheme: () => {} },
+  matchMedia: () => ({ matches: true, addEventListener() {} }),
+  document: {
+    documentElement: { getAttribute: () => null, setAttribute() {} },
+    querySelectorAll: () => [],
+  },
+});
+
+test("explicit theme modes resolve to themselves", () => {
+  assert.equal(Theme.resolve("light"), "light");
+  assert.equal(Theme.resolve("dark"), "dark");
+});
+
+test("system theme follows the OS preference", () => {
+  assert.equal(Theme.resolve("system"), "dark");
+});
+
+/* ------------------------------------------------------------------ store */
+
+test("store falls back cleanly when localStorage is blocked", () => {
+  const { Store } = load("store.js", { localStorage: null });
+  assert.equal(Store.isPersistent(), false);
+  Store.setData({ hello: "world" });
+  assert.deepEqual(Store.getData(), { hello: "world" });
+  Store.setRecents([{ id: "a", label: "London", usedAt: 1000 }]);
+  assert.equal(Store.getRecents().length, 1);
+});
+
+test("corrupt JSON is dropped instead of crashing", () => {
+  const storage = {
+    _v: {},
+    getItem(k) { return k in this._v ? this._v[k] : null; },
+    setItem(k, v) { this._v[k] = String(v); },
+    removeItem(k) { delete this._v[k]; },
+  };
+  const { Store } = load("store.js", { localStorage: storage });
+  storage.setItem("seclusa.transport.data", "{broken");
+  storage.setItem("seclusa.transport.recents", "[broken");
+  assert.deepEqual(Store.getData(), {});
+  assert.deepEqual(Store.getRecents(), []);
+});
+
+test("clearAll removes only this app's keys and preserves foreign keys", () => {
+  const storage = {
+    _v: {
+      "seclusa.transport.data": "{}",
+      "seclusa.transport.recents": "[]",
+      "seclusa.settings": "{}",
+      "somebody.elses.key": "keep me",
+    },
+    getItem(k) { return k in this._v ? this._v[k] : null; },
+    setItem(k, v) { this._v[k] = String(v); },
+    removeItem(k) { delete this._v[k]; },
+  };
+  const { Store } = load("store.js", { localStorage: storage });
+  Store.clearAll();
+  assert.equal(storage.getItem("seclusa.transport.data"), null);
+  assert.equal(storage.getItem("seclusa.transport.recents"), null);
+  assert.equal(storage.getItem("seclusa.settings"), null);
+  assert.equal(storage.getItem("somebody.elses.key"), "keep me");
+});
+
+/* -------------------------------------------------------------------- geo */
+
+const { Geo } = load("geo.js");
+
+test("Web Mercator lat/lon <-> world pixel round-trip is accurate", () => {
+  const samples = [
+    { lat: 51.5074, lon: -0.1278, zoom: 11 },
+    { lat: 55.9533, lon: -3.1883, zoom: 6 },
+    { lat: 54.5973, lon: -5.9301, zoom: 14 },
+  ];
+  for (const s of samples) {
+    const world = Geo.latLonToWorld(s.lat, s.lon, s.zoom);
+    const back = Geo.worldToLatLon(world.x, world.y, s.zoom);
+    assert.ok(Math.abs(back.lat - s.lat) < 1e-6);
+    assert.ok(Math.abs(back.lon - s.lon) < 1e-6);
+  }
+});
+
+test("screen <-> geo projection and viewportBbox behave consistently", () => {
+  const view = { lat: 51.5074, lon: -0.1278, zoom: 10 };
+  const screen = Geo.latLonToScreen(51.5074, -0.1278, view, 800, 600);
+  assert.ok(Math.abs(screen.x - 400) < 1e-6);
+  assert.ok(Math.abs(screen.y - 300) < 1e-6);
+
+  const bbox = Geo.viewportBbox(view, 800, 600);
+  assert.ok(bbox.south < view.lat && view.lat < bbox.north);
+  assert.ok(bbox.west < view.lon && view.lon < bbox.east);
+});
+
+test("visibleTiles produces valid integer slippy tile coordinates", () => {
+  const plan = Geo.visibleTiles(Geo.UK_VIEW, 1024, 768);
+  assert.equal(plan.tileZoom, 6);
+  assert.ok(plan.tiles.length > 0);
+  const limit = 1 << plan.tileZoom;
+  for (const t of plan.tiles) {
+    assert.equal(t.z, 6);
+    assert.ok(Number.isInteger(t.x) && t.x >= 0 && t.x < limit);
+    assert.ok(Number.isInteger(t.y) && t.y >= 0 && t.y < limit);
+  }
+});
+
+test("zoomAroundPoint keeps the geographic coordinate under the anchor fixed", () => {
+  const view = { lat: 53.4808, lon: -2.2426, zoom: 8 };
+  const anchorX = 620;
+  const anchorY = 210;
+  const before = Geo.screenToLatLon(anchorX, anchorY, view, 1000, 700);
+  const nextView = Geo.zoomAroundPoint(view, 1000, 700, 11, anchorX, anchorY);
+  const after = Geo.screenToLatLon(anchorX, anchorY, nextView, 1000, 700);
+  assert.ok(Math.abs(before.lat - after.lat) < 1e-5);
+  assert.ok(Math.abs(before.lon - after.lon) < 1e-5);
+});
+
+test("findVehicleAtPoint picks the closest marker inside hit radius", () => {
+  const view = { lat: 51.5074, lon: -0.1278, zoom: 11 };
+  const vehicles = [
+    { id: "v1", lat: 51.5074, lon: -0.1278 },
+    { id: "v2", lat: 51.55, lon: -0.1 },
+  ];
+  const hit = Geo.findVehicleAtPoint(vehicles, view, 800, 600, 405, 296, 22);
+  assert.equal(hit && hit.id, "v1");
+  const miss = Geo.findVehicleAtPoint(vehicles, view, 800, 600, 50, 50, 22);
+  assert.equal(miss, null);
+});
+
+test("distanceKm and formatCoord return sensible UK values", () => {
+  const km = Geo.distanceKm(51.5074, -0.1278, 55.9533, -3.1883);
+  assert.ok(km > 520 && km < 550);
+  assert.equal(Geo.formatCoord(51.5074, -0.1278), "51.5074° N, 0.1278° W");
+});
+
+/* ---------------------------------------------------------- modes & search */
+
+const { TransportSearch } = load("search.js");
+
+test("modes start idle on launch and toggle individually or via All", () => {
+  let m = TransportSearch.createModeState();
+  assert.deepEqual(TransportSearch.activeModesList(m), []);
+  assert.equal(TransportSearch.isAllActive(m), false);
+
+  m = TransportSearch.toggleMode(m, "plane");
+  assert.deepEqual(TransportSearch.activeModesList(m), ["plane"]);
+  assert.equal(TransportSearch.isAllActive(m), false);
+
+  m = TransportSearch.toggleMode(m, "all");
+  assert.deepEqual(TransportSearch.activeModesList(m), ["plane", "bus", "train"]);
+  assert.equal(TransportSearch.isAllActive(m), true);
+
+  m = TransportSearch.toggleMode(m, "all");
+  assert.deepEqual(TransportSearch.activeModesList(m), []);
+});
+
+test("unified search matches active vehicles and local UK places", () => {
+  const sampleVehicles = [
+    {
+      id: "plane-baw1442",
+      type: "plane",
+      label: "BAW1442",
+      title: "BAW1442",
+      subtitle: "LHR → EDI",
+      lat: 53.2,
+      lon: -1.8,
+      fields: { callsign: "BAW1442", registration: "G-EUUU", route: "Heathrow → Edinburgh" },
+    },
+    {
+      id: "bus-lon-38",
+      type: "bus",
+      label: "38",
+      title: "Bus 38 → Victoria",
+      subtitle: "London · Arriva London",
+      lat: 51.51,
+      lon: -0.13,
+      fields: { route: "38", destination: "Victoria Station", operator: "Arriva London" },
+    },
+  ];
+
+  const byCallsign = TransportSearch.searchAll("BAW1442", sampleVehicles);
+  assert.equal(byCallsign[0].kind, "vehicle");
+  assert.equal(byCallsign[0].id, "plane-baw1442");
+
+  const byPlace = TransportSearch.searchAll("LHR", sampleVehicles);
+  assert.ok(byPlace.some((r) => r.kind === "place" && r.id === "place-lhr"));
+});
+
+test("recent searches automatically expire after 3 days", () => {
+  const now = 1_700_000_000_000;
+  const threeDays = TransportSearch.RECENT_TTL_MS;
+  const list = [
+    { id: "old", kind: "place", label: "Old search", usedAt: now - threeDays - 1000 },
+    { id: "fresh", kind: "place", label: "Edinburgh", usedAt: now - 60_000 },
+  ];
+  const pruned = TransportSearch.pruneRecents(list, now);
+  assert.equal(pruned.length, 1);
+  assert.equal(pruned[0].id, "fresh");
+
+  const updated = TransportSearch.recordRecent(pruned, {
+    id: "place-lhr",
+    kind: "place",
+    label: "London Heathrow Airport",
+    lat: 51.47,
+    lon: -0.4543,
+  }, now);
+  assert.equal(updated.length, 2);
+  assert.equal(updated[0].id, "place-lhr");
+});
+
+/* ------------------------------------------------------- static invariants */
+
+test("seclusa-base.css matches the canonical shared copy", () => {
+  const canonical = join(appRoot, "..", "..", "shared", "theme", "seclusa-base.css");
+  if (!existsSync(canonical)) return;
+  const appCopy = readFileSync(join(appRoot, "static", "css", "seclusa-base.css"), "utf8");
+  const sharedCopy = readFileSync(canonical, "utf8");
+  assert.equal(appCopy, sharedCopy);
+});
+
+test("HTML has no inline styles or inline scripts and SW uses app-specific prefix", () => {
+  const html = readFileSync(join(appRoot, "index.html"), "utf8");
+  assert.equal(/\sstyle="/i.test(html), false, "index.html must not contain inline style attributes");
+  assert.equal(/<script(?![^>]*\bsrc=)[^>]*>/i.test(html), false, "index.html must not contain inline scripts");
+  assert.ok(html.includes("OpenStreetMap"), "index.html must name OpenStreetMap");
+
+  const sw = readFileSync(join(appRoot, "sw.js"), "utf8");
+  assert.equal(sw.includes("seclusa-myapp-"), false, "sw.js must not leave the template CACHE_PREFIX");
+  assert.ok(sw.includes("seclusa-transport-"));
+});
+
+test("PWA manifest, service worker precache, and home screen icons are complete", () => {
+  const manifest = JSON.parse(readFileSync(join(appRoot, "manifest.json"), "utf8"));
+  assert.equal(manifest.name, "Seclusa Transport");
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.start_url, "./");
+  assert.equal(manifest.background_color, "#ffffff");
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 4);
+
+  const purposes = new Set(manifest.icons.map((i) => i.purpose));
+  assert.ok(purposes.has("any"), "manifest must declare an 'any' purpose icon");
+  assert.ok(purposes.has("maskable"), "manifest must declare a 'maskable' purpose icon");
+
+  for (const icon of manifest.icons) {
+    const filePath = join(appRoot, icon.src);
+    assert.ok(existsSync(filePath), `missing manifest icon: ${icon.src}`);
+    const bytes = readFileSync(filePath);
+    assert.ok(bytes.length > 200, `icon looks empty: ${icon.src}`);
+    if (icon.type === "image/png") {
+      assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    } else if (icon.type === "image/svg+xml") {
+      const svg = bytes.toString("utf8");
+      assert.equal(svg.includes("REPLACE ME"), false, "icon.svg must not contain template placeholder");
+      assert.ok(svg.includes("#ffffff") && svg.includes("#0a0a0a"));
+    }
+  }
+
+  const appleIcon = join(appRoot, "static", "icons", "apple-touch-icon.png");
+  assert.ok(existsSync(appleIcon), "apple-touch-icon.png must exist");
+  const appleBytes = readFileSync(appleIcon);
+  assert.deepEqual([...appleBytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+});
