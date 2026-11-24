@@ -171,6 +171,107 @@
     };
   }
 
+  var CLUSTER_BELOW_ZOOM = 9;
+  var CLUSTER_CELL_PX = 64;
+
+  function usableVehicle(v) {
+    return !!(v && typeof v.lat === "number" && typeof v.lon === "number" && Number.isFinite(v.lat) && Number.isFinite(v.lon));
+  }
+
+  /**
+   * Group vehicles that share a screen cell while zoomed out.
+   * At zoom 9 and above every vehicle stays on its own, even if markers overlap.
+   * Returns items of kind "vehicle" or "cluster" with canvas x/y already computed.
+   */
+  function clusterVehicles(vehicles, view, width, height) {
+    var list = Array.isArray(vehicles) ? vehicles : [];
+    var zoom = view && typeof view.zoom === "number" ? view.zoom : 0;
+    var separate = zoom >= CLUSTER_BELOW_ZOOM;
+    var items = [];
+    if (!list.length || !view || !(width > 0) || !(height > 0)) return items;
+
+    if (separate) {
+      for (var i = 0; i < list.length; i++) {
+        var alone = list[i];
+        if (!usableVehicle(alone)) continue;
+        var alonePos = latLonToScreen(alone.lat, alone.lon, view, width, height);
+        items.push({ kind: "vehicle", vehicle: alone, x: alonePos.x, y: alonePos.y });
+      }
+      return items;
+    }
+
+    var cells = new Map();
+    for (var j = 0; j < list.length; j++) {
+      var v = list[j];
+      if (!usableVehicle(v)) continue;
+      var pos = latLonToScreen(v.lat, v.lon, view, width, height);
+      var key = Math.floor(pos.x / CLUSTER_CELL_PX) + ":" + Math.floor(pos.y / CLUSTER_CELL_PX);
+      var group = cells.get(key);
+      if (!group) {
+        group = [];
+        cells.set(key, group);
+      }
+      group.push({ vehicle: v, x: pos.x, y: pos.y });
+    }
+
+    cells.forEach(function (group) {
+      if (group.length === 1) {
+        items.push({
+          kind: "vehicle",
+          vehicle: group[0].vehicle,
+          x: group[0].x,
+          y: group[0].y
+        });
+        return;
+      }
+      var lat = 0;
+      var lon = 0;
+      var sx = 0;
+      var sy = 0;
+      var modes = { plane: 0, bus: 0, train: 0 };
+      for (var k = 0; k < group.length; k++) {
+        var member = group[k];
+        lat += member.vehicle.lat;
+        lon += member.vehicle.lon;
+        sx += member.x;
+        sy += member.y;
+        if (modes[member.vehicle.type] != null) modes[member.vehicle.type] += 1;
+      }
+      var n = group.length;
+      items.push({
+        kind: "cluster",
+        count: n,
+        lat: lat / n,
+        lon: lon / n,
+        x: sx / n,
+        y: sy / n,
+        modes: modes,
+        members: group.map(function (member) { return member.vehicle; })
+      });
+    });
+    return items;
+  }
+
+  /** Nearest vehicle or cluster under a canvas point. Clusters use a wider hit radius. */
+  function hitScreenItem(items, px, py) {
+    if (!Array.isArray(items) || !items.length) return null;
+    var best = null;
+    var bestDist = Infinity;
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      if (!item || typeof item.x !== "number" || typeof item.y !== "number") continue;
+      var radius = item.kind === "cluster" ? 28 : 22;
+      var dx = item.x - px;
+      var dy = item.y - py;
+      var dist = Math.sqrt(dx * dx + dy * dy);
+      if (dist <= radius && dist < bestDist) {
+        bestDist = dist;
+        best = item;
+      }
+    }
+    return best;
+  }
+
   /** Find the nearest vehicle to canvas pixel (px, py) within radiusPx. */
   function findVehicleAtPoint(vehicles, view, width, height, px, py, radiusPx) {
     if (!Array.isArray(vehicles) || !vehicles.length) return null;
@@ -229,6 +330,9 @@
     formatBbox: formatBbox,
     visibleTiles: visibleTiles,
     zoomAroundPoint: zoomAroundPoint,
+    CLUSTER_BELOW_ZOOM: CLUSTER_BELOW_ZOOM,
+    clusterVehicles: clusterVehicles,
+    hitScreenItem: hitScreenItem,
     findVehicleAtPoint: findVehicleAtPoint,
     distanceKm: distanceKm,
     formatCoord: formatCoord

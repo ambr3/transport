@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.1.1";
+const VERSION = "0.2.0";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -23,7 +23,9 @@ const PRECACHE = [
   "./static/js/theme-boot.js",
   "./static/js/theme.js",
   "./static/js/store.js",
+  "./static/js/config.js",
   "./static/js/geo.js",
+  "./static/js/feeds.js",
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
@@ -54,6 +56,8 @@ async function cachedShell(request) {
 const REQUIRED = [
   "./index.html",
   "./offline.html",
+  "./static/js/config.js",
+  "./static/js/feeds.js",
   "./static/js/app.js",
   "./static/js/map.js",
   "./static/css/app.css",

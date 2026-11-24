@@ -20,6 +20,13 @@
     var onViewChange = typeof opts.onViewChange === "function" ? opts.onViewChange : function () {};
     var onSelectVehicle = typeof opts.onSelectVehicle === "function" ? opts.onSelectVehicle : function () {};
     var onTileStatus = typeof opts.onTileStatus === "function" ? opts.onTileStatus : function () {};
+    var tileUrlTemplate =
+      typeof opts.tileUrlTemplate === "string" && opts.tileUrlTemplate
+        ? opts.tileUrlTemplate
+        : "./tiles/{z}/{x}/{y}.png";
+    var tileReferrerPolicy =
+      typeof opts.tileReferrerPolicy === "string" ? opts.tileReferrerPolicy : "";
+    var tilesEnabled = opts.tilesEnabled !== false;
 
     var tileCtx = tileCanvas.getContext("2d");
     var vehCtx = vehicleCanvas.getContext("2d");
@@ -37,6 +44,12 @@
     var vehicles = [];
     var selectedId = null;
     var hoveredId = null;
+    var hoveredCluster = null;
+    var trails = new Map();
+    var TRAIL_PLANE = 8;
+    var TRAIL_BUS = 5;
+    var reduceMotion = false;
+    var pulseTimer = null;
 
     // Bounded in-memory LRU tile map: key "z/x/y" -> { img, state: "loading"|"ready"|"error", touched }
     var tileCache = new Map();
@@ -46,6 +59,20 @@
     var rafPending = false;
     var moveTimer = null;
     var palette = readPalette();
+
+    try {
+      var motionQuery = root.matchMedia("(prefers-reduced-motion: reduce)");
+      reduceMotion = !!(motionQuery && motionQuery.matches);
+      if (motionQuery && motionQuery.addEventListener) {
+        motionQuery.addEventListener("change", function (ev) {
+          reduceMotion = !!ev.matches;
+          syncPulse();
+          scheduleDraw();
+        });
+      }
+    } catch (err) {
+      reduceMotion = false;
+    }
 
     // Pointer / gesture state
     var activePointers = new Map();
@@ -130,6 +157,9 @@
       evictOldTiles();
 
       img.decoding = "async";
+      if (tileReferrerPolicy) {
+        img.referrerPolicy = tileReferrerPolicy;
+      }
       img.onload = function () {
         record.state = "ready";
         record.touched = Date.now();
@@ -143,7 +173,10 @@
         onTileStatus({ loaded: loadedTiles, failed: failedTiles });
         scheduleDraw();
       };
-      img.src = "./tiles/" + z + "/" + x + "/" + y + ".png";
+      img.src = tileUrlTemplate
+        .replace("{z}", String(z))
+        .replace("{x}", String(x))
+        .replace("{y}", String(y));
       return record;
     }
 
@@ -182,6 +215,8 @@
       tileCtx.fillStyle = palette.tilePlaceholder;
       tileCtx.fillRect(0, 0, width, height);
 
+      if (!tilesEnabled) return;
+
       var plan = Geo.visibleTiles(view, width, height);
       var list = plan.tiles;
       for (var i = 0; i < list.length; i++) {
@@ -200,40 +235,63 @@
       }
     }
 
-    function drawPlaneMarker(ctx, x, y, headingDeg, isSelected, isHovered) {
-      var rad = ((typeof headingDeg === "number" ? headingDeg : 0) * Math.PI) / 180;
-      var s = isSelected ? 1.25 : (isHovered ? 1.12 : 1.0);
+    function headingRad(headingDeg) {
+      var deg = typeof headingDeg === "number" && Number.isFinite(headingDeg) ? headingDeg : 0;
+      return (deg * Math.PI) / 180;
+    }
+
+    function isGroundPlane(v) {
+      return !!(v && v.type === "plane" && v.fields && v.fields.altitudeFt === "ground");
+    }
+
+    function drawSelectRing(ctx, radius) {
+      var breathe = 0;
+      if (!reduceMotion) {
+        breathe = Math.sin(Date.now() / 520) * 1.6;
+      }
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + breathe, 0, Math.PI * 2);
+      ctx.strokeStyle = palette.selectRing;
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    function drawPlaneMarker(ctx, x, y, headingDeg, isSelected, isHovered, showTick) {
+      var s = isSelected ? 1.28 : (isHovered ? 1.12 : 1.0);
       ctx.save();
       ctx.translate(x, y);
-      if (isSelected) {
+      ctx.lineJoin = "round";
+      ctx.lineCap = "round";
+      if (isSelected) drawSelectRing(ctx, 18);
+      ctx.rotate(headingRad(headingDeg));
+      ctx.scale(s, s);
+      if (showTick) {
         ctx.beginPath();
-        ctx.arc(0, 0, 18, 0, Math.PI * 2);
-        ctx.strokeStyle = palette.selectRing;
-        ctx.lineWidth = 2.5;
+        ctx.moveTo(0, -13);
+        ctx.lineTo(0, -20);
+        ctx.strokeStyle = palette.plane;
+        ctx.lineWidth = 2;
         ctx.stroke();
       }
-      ctx.rotate(rad);
-      ctx.scale(s, s);
       ctx.beginPath();
-      // Simple crisp aircraft silhouette pointing up (0 deg = North)
-      ctx.moveTo(0, -11);
-      ctx.lineTo(2.4, -3.5);
-      ctx.lineTo(10.5, 1.5);
-      ctx.lineTo(10.5, 3.8);
-      ctx.lineTo(2.3, 1.6);
-      ctx.lineTo(1.8, 7.2);
-      ctx.lineTo(5.2, 9.6);
-      ctx.lineTo(5.2, 11.2);
-      ctx.lineTo(0, 9.7);
-      ctx.lineTo(-5.2, 11.2);
-      ctx.lineTo(-5.2, 9.6);
-      ctx.lineTo(-1.8, 7.2);
-      ctx.lineTo(-2.3, 1.6);
-      ctx.lineTo(-10.5, 3.8);
-      ctx.lineTo(-10.5, 1.5);
-      ctx.lineTo(-2.4, -3.5);
+      ctx.moveTo(0, -12);
+      ctx.lineTo(1.6, -4);
+      ctx.lineTo(11, 1);
+      ctx.lineTo(11, 3.2);
+      ctx.lineTo(1.7, 1.2);
+      ctx.lineTo(1.4, 7);
+      ctx.lineTo(4.6, 9.2);
+      ctx.lineTo(4.6, 10.6);
+      ctx.lineTo(0, 9.2);
+      ctx.lineTo(-4.6, 10.6);
+      ctx.lineTo(-4.6, 9.2);
+      ctx.lineTo(-1.4, 7);
+      ctx.lineTo(-1.7, 1.2);
+      ctx.lineTo(-11, 3.2);
+      ctx.lineTo(-11, 1);
+      ctx.lineTo(-1.6, -4);
       ctx.closePath();
-      ctx.lineWidth = 2.6;
+      ctx.lineWidth = 2.4;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
       ctx.fillStyle = palette.plane;
@@ -255,21 +313,16 @@
         ctx.save();
         ctx.rotate((headingDeg * Math.PI) / 180);
         ctx.beginPath();
-        ctx.moveTo(0, -(h / 2 + 5.5));
-        ctx.lineTo(3.5, -(h / 2 + 1));
-        ctx.lineTo(-3.5, -(h / 2 + 1));
+        ctx.moveTo(0, -(h / 2 + 6));
+        ctx.lineTo(3.2, -(h / 2 + 1.2));
+        ctx.lineTo(-3.2, -(h / 2 + 1.2));
         ctx.closePath();
         ctx.fillStyle = palette.bus;
         ctx.fill();
         ctx.restore();
       }
 
-      if (isSelected) {
-        roundRect(ctx, -w / 2 - 4, -h / 2 - 4, w + 8, h + 8, 9);
-        ctx.strokeStyle = palette.selectRing;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
+      if (isSelected) drawSelectRing(ctx, Math.max(w, h) / 2 + 6);
 
       roundRect(ctx, -w / 2, -h / 2, w, h, 6);
       ctx.fillStyle = palette.bus;
@@ -305,13 +358,7 @@
         ctx.restore();
       }
 
-      if (isSelected) {
-        ctx.beginPath();
-        ctx.arc(0, 0, r + 8, 0, Math.PI * 2);
-        ctx.strokeStyle = palette.selectRing;
-        ctx.lineWidth = 2.5;
-        ctx.stroke();
-      }
+      if (isSelected) drawSelectRing(ctx, r + 8);
 
       if (hasHeading) {
         ctx.rotate((headingDeg * Math.PI) / 180);
@@ -372,44 +419,204 @@
       ctx.closePath();
     }
 
+    function rememberTrail(v) {
+      if (!v || !v.id || v.type === "train" || isGroundPlane(v)) {
+        if (v && v.id) trails.delete(v.id);
+        return;
+      }
+      var limit = v.type === "plane" ? TRAIL_PLANE : TRAIL_BUS;
+      var minKm = v.type === "plane" ? 0.4 : 0.05;
+      var trail = trails.get(v.id);
+      if (!trail) trail = [];
+      var last = trail.length ? trail[trail.length - 1] : null;
+      if (!last || Geo.distanceKm(last.lat, last.lon, v.lat, v.lon) >= minKm) {
+        trail.push({ lat: v.lat, lon: v.lon });
+        if (trail.length > limit) trail.splice(0, trail.length - limit);
+      }
+      trails.set(v.id, trail);
+    }
+
+    function syncTrails(list) {
+      var seen = {};
+      for (var i = 0; i < list.length; i++) {
+        var v = list[i];
+        if (!v || !v.id) continue;
+        seen[v.id] = true;
+        rememberTrail(v);
+      }
+      Array.from(trails.keys()).forEach(function (id) {
+        if (!seen[id]) trails.delete(id);
+      });
+    }
+
+    function drawTrail(v) {
+      if (v.type === "train" || isGroundPlane(v)) return;
+      var trail = trails.get(v.id);
+      if (!trail || trail.length < 2) return;
+      vehCtx.save();
+      vehCtx.lineCap = "round";
+      vehCtx.lineJoin = "round";
+      var colour = v.type === "bus" ? palette.bus : palette.plane;
+      var widthPx = v.type === "bus" ? 1.6 : 2.2;
+      for (var i = 1; i < trail.length; i++) {
+        var a = Geo.latLonToScreen(trail[i - 1].lat, trail[i - 1].lon, view, width, height);
+        var b = Geo.latLonToScreen(trail[i].lat, trail[i].lon, view, width, height);
+        vehCtx.beginPath();
+        vehCtx.moveTo(a.x, a.y);
+        vehCtx.lineTo(b.x, b.y);
+        vehCtx.strokeStyle = colour;
+        vehCtx.globalAlpha = 0.18 + (0.7 * i) / trail.length;
+        vehCtx.lineWidth = widthPx;
+        vehCtx.stroke();
+      }
+      vehCtx.restore();
+    }
+
+    function dominantMode(modes) {
+      var best = "plane";
+      var bestN = -1;
+      ["plane", "bus", "train"].forEach(function (mode) {
+        var n = modes && modes[mode] ? modes[mode] : 0;
+        if (n > bestN) {
+          bestN = n;
+          best = mode;
+        }
+      });
+      return best;
+    }
+
+    function modeColour(mode) {
+      if (mode === "bus") return palette.bus;
+      if (mode === "train") return palette.train;
+      return palette.plane;
+    }
+
+    function drawCluster(item, isHovered) {
+      var r = isHovered ? 18 : 16;
+      var mixed = ["plane", "bus", "train"].filter(function (mode) {
+        return item.modes && item.modes[mode] > 0;
+      }).length > 1;
+      vehCtx.save();
+      vehCtx.translate(item.x, item.y);
+      vehCtx.beginPath();
+      vehCtx.arc(0, 0, r, 0, Math.PI * 2);
+      vehCtx.fillStyle = modeColour(dominantMode(item.modes));
+      vehCtx.fill();
+      vehCtx.lineWidth = 2.4;
+      vehCtx.strokeStyle = palette.halo;
+      vehCtx.stroke();
+      if (mixed) {
+        vehCtx.beginPath();
+        vehCtx.arc(0, 0, r - 4, 0, Math.PI * 2);
+        vehCtx.strokeStyle = "#ffffff";
+        vehCtx.lineWidth = 1.5;
+        vehCtx.stroke();
+      }
+      vehCtx.fillStyle = "#ffffff";
+      vehCtx.font = "700 12px system-ui, -apple-system, sans-serif";
+      vehCtx.textAlign = "center";
+      vehCtx.textBaseline = "middle";
+      vehCtx.fillText(String(item.count), 0, 0.5);
+      vehCtx.restore();
+    }
+
+    function screenItems() {
+      var items = Geo.clusterVehicles(vehicles, view, width, height);
+      if (!selectedId) return items;
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].kind === "vehicle" && items[i].vehicle.id === selectedId) return items;
+      }
+      for (var j = 0; j < vehicles.length; j++) {
+        var selected = vehicles[j];
+        if (!selected || selected.id !== selectedId) continue;
+        var pos = Geo.latLonToScreen(selected.lat, selected.lon, view, width, height);
+        items.push({ kind: "vehicle", vehicle: selected, x: pos.x, y: pos.y });
+        break;
+      }
+      return items;
+    }
+
     function drawVehicles() {
       vehCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vehCtx.clearRect(0, 0, width, height);
-
       if (!vehicles.length) return;
 
-      // Draw unselected first, selected on top so selection is never buried.
-      var selectedVehicle = null;
+      var items = screenItems();
+      var selectedItem = null;
       var showTags = vehicles.length > 60 ? view.zoom >= 11 : view.zoom >= 8;
 
-      for (var i = 0; i < vehicles.length; i++) {
-        var v = vehicles[i];
-        if (v.id === selectedId) {
-          selectedVehicle = v;
+      for (var i = 0; i < items.length; i++) {
+        var item = items[i];
+        if (item.kind === "vehicle" && item.vehicle.id === selectedId) {
+          selectedItem = item;
           continue;
         }
-        renderSingleVehicle(v, false, v.id === hoveredId, showTags);
+        if (item.kind === "cluster") {
+          drawCluster(item, hoveredCluster === item.x + ":" + item.y);
+        } else {
+          drawTrail(item.vehicle);
+          renderSingleVehicle(item.vehicle, false, item.vehicle.id === hoveredId, showTags, item.x, item.y);
+        }
       }
 
-      if (selectedVehicle) {
-        renderSingleVehicle(selectedVehicle, true, selectedVehicle.id === hoveredId, true);
+      if (selectedItem) {
+        drawTrail(selectedItem.vehicle);
+        renderSingleVehicle(selectedItem.vehicle, true, true, true, selectedItem.x, selectedItem.y);
       }
     }
 
-    function renderSingleVehicle(v, isSelected, isHovered, showTag) {
-      var pos = Geo.latLonToScreen(v.lat, v.lon, view, width, height);
-      if (pos.x < -40 || pos.x > width + 40 || pos.y < -40 || pos.y > height + 40) return;
+    function renderSingleVehicle(v, isSelected, isHovered, showTag, x, y) {
+      if (x < -48 || x > width + 48 || y < -48 || y > height + 48) return;
+      var movingPlane = v.type === "plane" && !isGroundPlane(v) && v.speed !== 0;
 
       if (v.type === "plane") {
-        drawPlaneMarker(vehCtx, pos.x, pos.y, v.heading, isSelected, isHovered);
-        if (showTag || isSelected || isHovered) drawTag(vehCtx, pos.x, pos.y, v.label);
+        drawPlaneMarker(vehCtx, x, y, v.heading, isSelected, isHovered, movingPlane);
+        if (showTag || isSelected || isHovered) drawTag(vehCtx, x, y, v.label);
       } else if (v.type === "bus") {
-        drawBusMarker(vehCtx, pos.x, pos.y, v.label, v.heading, isSelected, isHovered);
-        if (isSelected || isHovered) drawTag(vehCtx, pos.x, pos.y, "Bus " + v.label);
+        drawBusMarker(vehCtx, x, y, v.label, v.heading, isSelected, isHovered);
+        if (isSelected || isHovered) drawTag(vehCtx, x, y, "Bus " + v.label);
       } else if (v.type === "train") {
-        drawTrainMarker(vehCtx, pos.x, pos.y, v.label, v.heading, v.positionType, isSelected, isHovered);
-        if (showTag || isSelected || isHovered) drawTag(vehCtx, pos.x, pos.y, v.label);
+        drawTrainMarker(vehCtx, x, y, v.label, v.heading, v.positionType, isSelected, isHovered);
+        if (showTag || isSelected || isHovered) drawTag(vehCtx, x, y, v.label);
       }
+    }
+
+    function syncPulse() {
+      var want = !!(selectedId && !reduceMotion);
+      if (want && !pulseTimer) {
+        pulseTimer = root.setInterval(function () {
+          if (!selectedId || reduceMotion) {
+            root.clearInterval(pulseTimer);
+            pulseTimer = null;
+            return;
+          }
+          drawVehicles();
+        }, 80);
+      } else if (!want && pulseTimer) {
+        root.clearInterval(pulseTimer);
+        pulseTimer = null;
+      }
+    }
+
+    function applyHover(pt) {
+      var hit = Geo.hitScreenItem(screenItems(), pt.x, pt.y);
+      var nextHover = hit && hit.kind === "vehicle" ? hit.vehicle.id : null;
+      var nextCluster = hit && hit.kind === "cluster" ? hit.x + ":" + hit.y : null;
+      if (nextHover !== hoveredId || nextCluster !== hoveredCluster) {
+        hoveredId = nextHover;
+        hoveredCluster = nextCluster;
+        stage.classList.toggle("is-hovering", !!(hoveredId || hoveredCluster));
+        scheduleDraw();
+      }
+    }
+
+    function activateHit(pt) {
+      var hit = Geo.hitScreenItem(screenItems(), pt.x, pt.y);
+      if (hit && hit.kind === "cluster") {
+        flyTo(hit.lat, hit.lon, Math.min(Geo.MAX_ZOOM, view.zoom + 2));
+        return;
+      }
+      onSelectVehicle(hit && hit.kind === "vehicle" ? hit.vehicle : null);
     }
 
     // --------------------------------------------------------- interactions
@@ -453,13 +660,7 @@
 
       if (!activePointers.has(ev.pointerId)) {
         if (ev.pointerType === "mouse") {
-          var hit = Geo.findVehicleAtPoint(vehicles, view, width, height, pt.x, pt.y, 20);
-          var nextHover = hit ? hit.id : null;
-          if (nextHover !== hoveredId) {
-            hoveredId = nextHover;
-            stage.classList.toggle("is-hovering", !!hoveredId);
-            scheduleDraw();
-          }
+          applyHover(pt);
         }
         return;
       }
@@ -508,8 +709,7 @@
         stage.classList.remove("is-dragging");
       }
       if (wasSingleTap) {
-        var hit = Geo.findVehicleAtPoint(vehicles, view, width, height, pt.x, pt.y, 24);
-        onSelectVehicle(hit || null);
+        activateHit(pt);
       }
     }
 
@@ -524,7 +724,7 @@
 
     function onDblClick(ev) {
       var pt = canvasPoint(ev);
-      var hit = Geo.findVehicleAtPoint(vehicles, view, width, height, pt.x, pt.y, 20);
+      var hit = Geo.hitScreenItem(screenItems(), pt.x, pt.y);
       if (hit) return;
       view = Geo.zoomAroundPoint(view, width, height, Math.min(Geo.MAX_ZOOM, Math.floor(view.zoom) + 1), pt.x, pt.y);
       scheduleDraw();
@@ -593,11 +793,13 @@
 
     function setVehicles(nextList) {
       vehicles = Array.isArray(nextList) ? nextList : [];
+      syncTrails(vehicles);
       scheduleDraw();
     }
 
     function setSelectedId(id) {
       selectedId = id || null;
+      syncPulse();
       scheduleDraw();
     }
 
@@ -619,6 +821,13 @@
         onTileStatus({ loaded: loadedTiles, failed: failedTiles });
         scheduleDraw();
       }
+    }
+
+    function setTilesEnabled(enabled) {
+      var next = !!enabled;
+      if (tilesEnabled === next) return;
+      tilesEnabled = next;
+      scheduleDraw();
     }
 
     vehicleCanvas.addEventListener("pointerdown", onPointerDown);
@@ -643,7 +852,8 @@
       setVehicles: setVehicles,
       setSelectedId: setSelectedId,
       refreshTheme: refreshTheme,
-      retryFailedTiles: retryFailedTiles
+      retryFailedTiles: retryFailedTiles,
+      setTilesEnabled: setTilesEnabled
     };
   }
 

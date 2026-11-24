@@ -11,6 +11,7 @@
 
   var KEY_DATA = "seclusa.transport.data";
   var KEY_RECENTS = "seclusa.transport.recents";
+  var KEY_PASSPHRASE = "seclusa.transport.passphrase";
   var KEY_SETTINGS = "seclusa.settings";
   var KEY_THEME = "ssc.pref_key_night_mode";
 
@@ -195,10 +196,30 @@
     removeRaw(KEY_RECENTS);
   }
 
+  function getPassphrase() {
+    var raw = readRaw(KEY_PASSPHRASE);
+    return typeof raw === "string" ? raw : "";
+  }
+
+  function setPassphrase(value) {
+    var clean = typeof value === "string" ? value.trim() : "";
+    if (!clean) {
+      removeRaw(KEY_PASSPHRASE);
+      return "";
+    }
+    writeRaw(KEY_PASSPHRASE, clean);
+    return clean;
+  }
+
+  function clearPassphrase() {
+    removeRaw(KEY_PASSPHRASE);
+  }
+
   /** Removes everything this app owns, and nothing else. */
   function clearAll() {
     removeRaw(KEY_DATA);
     removeRaw(KEY_RECENTS);
+    removeRaw(KEY_PASSPHRASE);
     removeRaw(KEY_SETTINGS);
     removeRaw(KEY_THEME);
   }
@@ -209,6 +230,9 @@
     getRecents: getRecents,
     setRecents: setRecents,
     clearRecents: clearRecents,
+    getPassphrase: getPassphrase,
+    setPassphrase: setPassphrase,
+    clearPassphrase: clearPassphrase,
     getSettings: getSettings,
     setSettings: setSettings,
     getTheme: getTheme,

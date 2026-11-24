@@ -1,0 +1,21 @@
+# Cloudflare Worker configuration for Seclusa Transport (friends & family proxy).
+#
+# Deploy from this folder with:
+#   npx wrangler deploy
+#   npx wrangler secret put ACCESS_PASSPHRASE
+#   npx wrangler secret put ADSB_API_KEY      # optional free key from https://www.adsb.lol/mmb
+#
+# Or paste worker.js straight into the Cloudflare Dashboard (Workers & Pages -> Create Worker)
+# and add the variables / secrets under Settings -> Variables and Secrets.
+#
+# Never commit ACCESS_PASSPHRASE or ADSB_API_KEY to this file or to git.
+
+name = "seclusa-transport-proxy"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+# Replace with your exact GitHub Pages origin (no trailing slash, comma-separated if more than one).
+ALLOWED_ORIGINS = "https://YOUR-USERNAME.github.io"
+PLANE_CACHE_TTL_SEC = "60"
+TRAIN_CACHE_TTL_SEC = "30"

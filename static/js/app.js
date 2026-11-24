@@ -11,7 +11,16 @@
 (function () {
   "use strict";
 
-  var POLL_INTERVAL_MS = 15000;
+  var CFG = window.TRANSPORT_CONFIG || {};
+  var RUNTIME_MODE = window.TransportConfig
+    ? window.TransportConfig.detectRuntimeMode(window.location.hostname, CFG)
+    : "local";
+  var WORKER_URL = window.TransportConfig
+    ? window.TransportConfig.normalizeWorkerUrl(CFG.workerUrl)
+    : "";
+  var IS_REMOTE = RUNTIME_MODE === "remote";
+
+  var POLL_INTERVAL_MS = IS_REMOTE ? 30000 : 15000;
   var POLL_MAX_MS = 120000;
   var pollDelayMs = POLL_INTERVAL_MS;
   var failureStreak = 0;
@@ -29,11 +38,19 @@
     paused: false,
     offline: !navigator.onLine,
     loading: false,
+    locked: IS_REMOTE,
+    passphrase: "",
     openSheetId: null,
     recents: [],
     searchItems: [],
     searchHighlight: -1,
     tileFailedCount: 0
+  };
+
+  var remoteCache = {
+    plane: { vehicles: [], fetchedAt: null, ts: 0, source: null },
+    train: { vehicles: [], fetchedAt: null, ts: 0, source: null },
+    bus: { vehicles: [], fetchedAt: null, ts: 0, bboxKey: "", source: null }
   };
 
   var map = null;
@@ -240,11 +257,11 @@
   function schedulePolling() {
     stopPolling();
     var active = window.TransportSearch.activeModesList(state.modes);
-    if (!active.length || state.paused || state.offline || document.hidden) return;
+    if (!active.length || state.locked || state.paused || state.offline || document.hidden) return;
     pollTimer = window.setTimeout(function () {
       pollTimer = null;
-      if (!state.paused && !state.offline && !document.hidden) {
-        fetchVehicles();
+      if (!state.locked && !state.paused && !state.offline && !document.hidden) {
+        fetchVehicles(false);
       }
     }, pollDelayMs);
   }
@@ -265,7 +282,281 @@
     schedulePolling();
   }
 
-  function fetchVehicles() {
+  function applyVehiclePayload(payload) {
+    state.vehicles = Array.isArray(payload.vehicles) ? payload.vehicles : [];
+    state.sources = payload.sources && typeof payload.sources === "object" ? payload.sources : {};
+    state.meta = payload.meta && typeof payload.meta === "object" ? payload.meta : null;
+    state.fetchedAt = typeof payload.fetchedAt === "string" && payload.fetchedAt
+      ? payload.fetchedAt
+      : null;
+    map.setVehicles(state.vehicles);
+
+    // Drop the card when this refresh no longer includes the selected vehicle.
+    if (state.selectedId) {
+      var updated = findSelectedVehicle();
+      if (updated) {
+        renderVehicleCard(updated);
+        if (state.followSelected) {
+          var view = map.getView();
+          map.flyTo(updated.lat, updated.lon, view.zoom);
+        }
+      } else {
+        selectVehicle(null);
+      }
+    }
+    noteProxyReachable();
+    renderStatus();
+  }
+
+  function fetchWorkerFeed(mode, path, parser, sourceName, ttlMs, forceRefresh, signal) {
+    var slot = remoteCache[mode];
+    var now = Date.now();
+    if (!forceRefresh && slot.ts && (now - slot.ts) < ttlMs && slot.vehicles.length) {
+      return Promise.resolve({
+        mode: mode,
+        vehicles: slot.vehicles,
+        fetchedAt: slot.fetchedAt,
+        source: slot.source || { name: sourceName, live: true, standIn: false }
+      });
+    }
+
+    if (!WORKER_URL) {
+      return Promise.resolve({
+        mode: mode,
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: "Worker URL not configured" }
+      });
+    }
+
+    return window.fetch(WORKER_URL + path, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "X-Access-Key": state.passphrase },
+      signal: signal
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        var authErr = new Error("Unauthorized");
+        authErr.code = "AUTH_FAILED";
+        throw authErr;
+      }
+      if (resp.status === 429) {
+        var wait = resp.headers.get("Retry-After");
+        var msg = wait ? "Rate-limited; retrying in " + wait + "s" : "Rate-limited; retrying shortly";
+        if (slot.ts && (Date.now() - slot.ts) < 300000 && slot.vehicles.length) {
+          return {
+            mode: mode,
+            vehicles: slot.vehicles,
+            fetchedAt: slot.fetchedAt,
+            source: { name: sourceName, live: true, standIn: false, stale: true, error: msg }
+          };
+        }
+        return {
+          mode: mode,
+          vehicles: [],
+          fetchedAt: null,
+          source: { name: sourceName, live: true, standIn: false, error: msg }
+        };
+      }
+      if (!resp.ok) {
+        throw new Error("HTTP " + resp.status);
+      }
+      var stale = resp.headers.get("X-Seclusa-Stale") === "1";
+      var notice = resp.headers.get("X-Seclusa-Notice") || "";
+      var cachedAt = resp.headers.get("X-Seclusa-Cached-At") || null;
+      return resp.json().then(function (raw) {
+        var parsed = parser(raw, { sourceName: sourceName, nowMs: Date.now() });
+        var iso = cachedAt || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+        var sourceInfo = { name: sourceName, live: true, standIn: false };
+        if (stale) sourceInfo.stale = true;
+        if (notice) sourceInfo.error = notice;
+        slot.vehicles = parsed;
+        slot.fetchedAt = iso;
+        slot.ts = Date.now();
+        slot.source = sourceInfo;
+        return { mode: mode, vehicles: parsed, fetchedAt: iso, source: sourceInfo };
+      });
+    }).catch(function (err) {
+      if (err && (err.name === "AbortError" || err.code === "AUTH_FAILED")) throw err;
+      if (slot.ts && (Date.now() - slot.ts) < 300000 && slot.vehicles.length) {
+        return {
+          mode: mode,
+          vehicles: slot.vehicles,
+          fetchedAt: slot.fetchedAt,
+          source: { name: sourceName, live: true, standIn: false, stale: true, error: "Using cached snapshot" }
+        };
+      }
+      return {
+        mode: mode,
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: err && err.message ? err.message : "Feed unavailable" }
+      };
+    });
+  }
+
+  function fetchRemoteBuses(bbox, view, forceRefresh, signal) {
+    var Feeds = window.TransportFeeds;
+    var sourceName = Feeds.BUSTIMES_SOURCE_NAME;
+    var minZoom = typeof CFG.remoteBusMinZoom === "number" ? CFG.remoteBusMinZoom : 10;
+    var busUrlBase = CFG.remoteBusUrl || "https://bustimes.org/vehicles.json";
+    var slot = remoteCache.bus;
+
+    if (!view || view.zoom < minZoom) {
+      return Promise.resolve({
+        mode: "bus",
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: "Zoom in to view live buses" }
+      });
+    }
+
+    var key = [
+      bbox.west.toFixed(2),
+      bbox.south.toFixed(2),
+      bbox.east.toFixed(2),
+      bbox.north.toFixed(2)
+    ].join(",");
+    var ttlMs = typeof CFG.busCacheTtlMs === "number" ? CFG.busCacheTtlMs : 15000;
+    if (!forceRefresh && slot.ts && slot.bboxKey === key && (Date.now() - slot.ts) < ttlMs) {
+      return Promise.resolve({
+        mode: "bus",
+        vehicles: slot.vehicles,
+        fetchedAt: slot.fetchedAt,
+        source: slot.source || { name: sourceName, live: true, standIn: false }
+      });
+    }
+
+    var url = busUrlBase +
+      "?xmin=" + encodeURIComponent(bbox.west.toFixed(4)) +
+      "&ymin=" + encodeURIComponent(bbox.south.toFixed(4)) +
+      "&xmax=" + encodeURIComponent(bbox.east.toFixed(4)) +
+      "&ymax=" + encodeURIComponent(bbox.north.toFixed(4));
+
+    return window.fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      signal: signal
+    }).then(function (resp) {
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      return resp.json();
+    }).then(function (raw) {
+      var parsed = Feeds.parseBustimesPayload(raw, { sourceName: sourceName, nowMs: Date.now() });
+      var iso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      var sourceInfo = { name: sourceName, live: true, standIn: false };
+      slot.vehicles = parsed;
+      slot.fetchedAt = iso;
+      slot.ts = Date.now();
+      slot.bboxKey = key;
+      slot.source = sourceInfo;
+      return { mode: "bus", vehicles: parsed, fetchedAt: iso, source: sourceInfo };
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") throw err;
+      return {
+        mode: "bus",
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: err && err.message ? err.message : "Bus feed unavailable" }
+      };
+    });
+  }
+
+  function fetchVehiclesRemote(active, bbox, controller, forceRefresh) {
+    var Feeds = window.TransportFeeds;
+    var view = map.getView();
+    var tasks = [];
+
+    if (active.indexOf("plane") !== -1) {
+      tasks.push(fetchWorkerFeed(
+        "plane",
+        "/api/planes",
+        Feeds.parseReadsbPayload,
+        Feeds.ADSB_SOURCE_NAME,
+        typeof CFG.planeCacheTtlMs === "number" ? CFG.planeCacheTtlMs : 45000,
+        forceRefresh,
+        controller.signal
+      ));
+    }
+    if (active.indexOf("train") !== -1) {
+      tasks.push(fetchWorkerFeed(
+        "train",
+        "/api/trains",
+        Feeds.parseRailinfoPayload,
+        Feeds.RAILINFO_SOURCE_NAME,
+        typeof CFG.trainCacheTtlMs === "number" ? CFG.trainCacheTtlMs : 25000,
+        forceRefresh,
+        controller.signal
+      ));
+    }
+    if (active.indexOf("bus") !== -1) {
+      tasks.push(fetchRemoteBuses(bbox, view, forceRefresh, controller.signal));
+    }
+
+    Promise.all(tasks)
+      .then(function (results) {
+        if (activeFetch !== controller) return;
+        activeFetch = null;
+        state.loading = false;
+
+        var combined = [];
+        var sources = {};
+        var latestIso = null;
+        for (var i = 0; i < results.length; i++) {
+          var r = results[i];
+          sources[r.mode] = r.source;
+          if (r.vehicles && r.vehicles.length) {
+            combined = combined.concat(r.vehicles);
+          }
+          if (r.fetchedAt && (!latestIso || r.fetchedAt > latestIso)) {
+            latestIso = r.fetchedAt;
+          }
+        }
+
+        var capped = Feeds.filterAndCapVehicles(
+          combined,
+          bbox,
+          typeof CFG.maxVehiclesInView === "number" ? CFG.maxVehiclesInView : 600
+        );
+        applyVehiclePayload({
+          vehicles: capped.vehicles,
+          sources: sources,
+          fetchedAt: latestIso,
+          meta: {
+            totalInBbox: capped.totalInBbox,
+            truncated: capped.truncated
+          }
+        });
+      })
+      .catch(function (err) {
+        if (err && err.name === "AbortError") return;
+        activeFetch = null;
+        state.loading = false;
+        if (err && err.code === "AUTH_FAILED") {
+          lockApp("Passphrase expired or changed — enter it again.");
+          return;
+        }
+        if (!navigator.onLine) {
+          state.offline = true;
+          stopPolling();
+          renderStatus();
+        } else {
+          noteProxyUnreachable();
+          var pill = $("status-pill");
+          if (pill) {
+            pill.classList.add("is-bad");
+            pill.textContent = "Could not reach transport feeds. Retrying in " +
+              Math.round(pollDelayMs / 1000) + "s.";
+          }
+        }
+      });
+  }
+
+  function fetchVehicles(forceRefresh) {
+    if (state.locked) return;
     var active = window.TransportSearch.activeModesList(state.modes);
     if (!active.length || !map) return;
     if (state.offline) {
@@ -280,6 +571,11 @@
     renderStatus();
 
     var bbox = map.getBbox();
+    if (IS_REMOTE) {
+      fetchVehiclesRemote(active, bbox, controller, !!forceRefresh);
+      return;
+    }
+
     var url = "./api/vehicles?modes=" + encodeURIComponent(active.join(",")) +
       "&bbox=" + encodeURIComponent(window.Geo.formatBbox(bbox));
 
@@ -297,29 +593,7 @@
         if (activeFetch !== controller) return;
         activeFetch = null;
         state.loading = false;
-        state.vehicles = Array.isArray(payload.vehicles) ? payload.vehicles : [];
-        state.sources = payload.sources && typeof payload.sources === "object" ? payload.sources : {};
-        state.meta = payload.meta && typeof payload.meta === "object" ? payload.meta : null;
-        state.fetchedAt = typeof payload.fetchedAt === "string" && payload.fetchedAt
-          ? payload.fetchedAt
-          : null;
-        map.setVehicles(state.vehicles);
-
-        // Drop the card when this refresh no longer includes the selected vehicle.
-        if (state.selectedId) {
-          var updated = findSelectedVehicle();
-          if (updated) {
-            renderVehicleCard(updated);
-            if (state.followSelected) {
-              var view = map.getView();
-              map.flyTo(updated.lat, updated.lon, view.zoom);
-            }
-          } else {
-            selectVehicle(null);
-          }
-        }
-        noteProxyReachable();
-        renderStatus();
+        applyVehiclePayload(payload);
       })
       .catch(function (err) {
         if (err && err.name === "AbortError") return;
@@ -634,6 +908,34 @@
     if (item.kind === "search_uk") {
       var activeModes = window.TransportSearch.activeModesList(state.modes);
       if (!activeModes.length || state.offline) return;
+      if (IS_REMOTE) {
+        var pool = [];
+        if (state.modes.plane) pool = pool.concat(remoteCache.plane.vehicles);
+        if (state.modes.train) pool = pool.concat(remoteCache.train.vehicles);
+        if (state.modes.bus) pool = pool.concat(remoteCache.bus.vehicles);
+        var localHits = window.TransportSearch.searchAll(item.query || "", pool, [], 10);
+        if (!localHits.length || !localHits[0].vehicle) {
+          toast("No matching transport found across loaded UK feeds");
+          return;
+        }
+        var foundV = localHits[0].vehicle;
+        var foundZoom = foundV.type === "bus" ? 13 : 9;
+        selectVehicle(foundV);
+        map.flyTo(foundV.lat, foundV.lon, Math.max(map.getView().zoom, foundZoom));
+        saveRecent({
+          id: foundV.id,
+          kind: "vehicle",
+          mode: foundV.type,
+          label: foundV.title || foundV.label,
+          meta: foundV.subtitle || modeDisplayName(foundV.type),
+          query: foundV.label,
+          lat: foundV.lat,
+          lon: foundV.lon
+        });
+        if (input) input.value = foundV.label || "";
+        closeSearchDropdown();
+        return;
+      }
       var url = "./api/search?q=" + encodeURIComponent(item.query || "") +
         "&modes=" + encodeURIComponent(activeModes.join(","));
       window.fetch(url, { method: "GET", cache: "no-store", credentials: "same-origin" })
@@ -758,6 +1060,185 @@
     state.openSheetId = null;
   }
 
+  // --------------------------------------------------------- passphrase gate
+
+  function setGateError(msg) {
+    var box = $("gate-error");
+    if (!box) return;
+    if (msg) {
+      box.textContent = msg;
+      box.hidden = false;
+    } else {
+      box.textContent = "";
+      box.hidden = true;
+    }
+  }
+
+  function showGate(errorMessage) {
+    state.locked = true;
+    stopPolling();
+    abortPendingFetch();
+    if (map) {
+      map.setTilesEnabled(false);
+      map.setVehicles([]);
+    }
+    selectVehicle(null);
+    closeSheets();
+
+    var shell = document.querySelector(".app-shell");
+    if (shell) shell.inert = true;
+
+    var lockBtn = $("btn-lock");
+    if (lockBtn) lockBtn.hidden = true;
+
+    var gate = $("passphrase-gate");
+    var input = $("gate-input");
+    var unlockBtn = $("btn-gate-unlock");
+    if (gate) gate.hidden = false;
+
+    if (!WORKER_URL) {
+      if (input) input.disabled = true;
+      if (unlockBtn) unlockBtn.disabled = true;
+      setGateError("Set workerUrl in static/js/config.js after deploying worker/worker.js on Cloudflare.");
+      return;
+    }
+
+    if (input) {
+      input.disabled = false;
+      input.value = "";
+    }
+    if (unlockBtn) {
+      unlockBtn.disabled = false;
+      unlockBtn.textContent = "Unlock";
+    }
+    setGateError(errorMessage || "");
+    if (input) input.focus();
+  }
+
+  function unlockApp(passphrase) {
+    state.passphrase = passphrase;
+    state.locked = false;
+    var shell = document.querySelector(".app-shell");
+    if (shell) shell.inert = false;
+    var gate = $("passphrase-gate");
+    var input = $("gate-input");
+    if (gate) gate.hidden = true;
+    if (input) input.value = "";
+    setGateError("");
+    var lockBtn = $("btn-lock");
+    if (lockBtn) lockBtn.hidden = !IS_REMOTE;
+    if (map) map.setTilesEnabled(true);
+    renderModeButtons();
+    renderStatus();
+  }
+
+  function lockApp(reasonMessage) {
+    window.Store.clearPassphrase();
+    state.passphrase = "";
+    state.modes = window.TransportSearch.createModeState();
+    state.vehicles = [];
+    state.sources = {};
+    state.meta = null;
+    state.fetchedAt = null;
+    state.paused = false;
+    state.loading = false;
+    remoteCache.plane = { vehicles: [], fetchedAt: null, ts: 0, source: null };
+    remoteCache.train = { vehicles: [], fetchedAt: null, ts: 0, source: null };
+    remoteCache.bus = { vehicles: [], fetchedAt: null, ts: 0, bboxKey: "", source: null };
+    renderModeButtons();
+    renderStatus();
+    if (IS_REMOTE) {
+      showGate(reasonMessage || "");
+    }
+  }
+
+  function verifyAndUnlock() {
+    var input = $("gate-input");
+    var unlockBtn = $("btn-gate-unlock");
+    var candidate = input ? input.value.trim() : "";
+    if (!candidate) {
+      setGateError("Enter the shared passphrase.");
+      if (input) input.focus();
+      return;
+    }
+    if (!WORKER_URL) {
+      setGateError("Set workerUrl in static/js/config.js first.");
+      return;
+    }
+    if (state.offline) {
+      setGateError("You appear to be offline — connect to verify the passphrase.");
+      return;
+    }
+
+    setGateError("");
+    if (unlockBtn) {
+      unlockBtn.disabled = true;
+      unlockBtn.textContent = "Checking…";
+    }
+
+    window.fetch(WORKER_URL + "/api/auth", {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "X-Access-Key": candidate }
+    })
+      .then(function (resp) {
+        if (resp.status === 200) {
+          window.Store.setPassphrase(candidate);
+          unlockApp(candidate);
+          toast("Unlocked");
+          return;
+        }
+        if (resp.status === 401) {
+          setGateError("Wrong passphrase — try again.");
+          if (input) {
+            input.value = "";
+            input.focus();
+          }
+          return;
+        }
+        if (resp.status === 403) {
+          setGateError("This origin is not listed in the Worker's ALLOWED_ORIGINS setting.");
+          return;
+        }
+        if (resp.status === 503) {
+          setGateError("Worker secret ACCESS_PASSPHRASE is not set yet.");
+          return;
+        }
+        setGateError("Worker returned HTTP " + resp.status + ".");
+      })
+      .catch(function () {
+        setGateError("Could not reach the Cloudflare Worker. Check workerUrl and connection.");
+      })
+      .finally(function () {
+        if (unlockBtn) {
+          unlockBtn.disabled = false;
+          unlockBtn.textContent = "Unlock";
+        }
+      });
+  }
+
+  function applyRemoteSourcesCopy() {
+    var busTitle = $("source-bus-title");
+    var busDesc = $("source-bus-desc");
+    var busCredit = $("source-bus-credit");
+    var netNote = $("sources-network-note");
+    if (busTitle) busTitle.textContent = "Buses (UK) — bustimes.org";
+    if (busDesc) {
+      busDesc.textContent =
+        "On GitHub Pages, live UK bus positions load directly in your browser from bustimes.org (built from DfT Bus Open Data Service and Scottish/Welsh feeds) once you zoom in. Unlike the local 127.0.0.1 proxy, bustimes.org receives the map area you are viewing along with your IP address.";
+    }
+    if (busCredit) {
+      busCredit.textContent =
+        "Live bus positions via bustimes.org. Contains public sector information licensed under the Open Government Licence v3.0. Independent app — not run by bustimes.org or any bus company.";
+    }
+    if (netNote) {
+      netNote.textContent =
+        "Only after you unlock with the shared passphrase: OpenStreetMap tiles (sending this site's origin as Referer per OSM's tile policy), whole-UK plane and GB train snapshots through your private Cloudflare Worker, and (when Bus is on and zoomed in) visible-area bus lookups from bustimes.org.";
+    }
+  }
+
   // ------------------------------------------------------------------- boot
 
   function registerServiceWorker() {
@@ -774,14 +1255,23 @@
     if (window.Theme.paintModeChrome) window.Theme.paintModeChrome();
     loadRecents();
 
+    var savedPass = IS_REMOTE ? window.Store.getPassphrase() : "";
+    var startUnlocked = !IS_REMOTE || (!!WORKER_URL && !!savedPass);
+    if (IS_REMOTE) {
+      applyRemoteSourcesCopy();
+    }
+
     map = window.TransportMap.create({
       stage: $("map-stage"),
       tileCanvas: $("map-tiles"),
       vehicleCanvas: $("map-vehicles"),
       initialView: window.Geo.UK_VIEW,
+      tileUrlTemplate: IS_REMOTE ? (CFG.remoteTileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png") : "./tiles/{z}/{x}/{y}.png",
+      tileReferrerPolicy: IS_REMOTE ? "strict-origin-when-cross-origin" : "",
+      tilesEnabled: startUnlocked,
       onViewChange: function () {
-        if (window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
-          fetchVehicles();
+        if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
+          fetchVehicles(false);
         }
       },
       onSelectVehicle: function (v) {
@@ -803,6 +1293,7 @@
     // Mode toggle chips
     document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
+        if (state.locked) return;
         var mode = btn.getAttribute("data-mode");
         setModes(window.TransportSearch.toggleMode(state.modes, mode));
       });
@@ -812,7 +1303,7 @@
     $("btn-refresh").addEventListener("click", function () {
       failureStreak = 0;
       pollDelayMs = POLL_INTERVAL_MS;
-      fetchVehicles();
+      fetchVehicles(true);
       toast("Refreshed");
     });
 
@@ -824,7 +1315,7 @@
       } else {
         failureStreak = 0;
         pollDelayMs = POLL_INTERVAL_MS;
-        fetchVehicles();
+        fetchVehicles(false);
       }
       renderStatus();
     });
@@ -892,10 +1383,38 @@
       }
     });
 
-    // Theme & Sources sheets
+    // Theme, Sources, Lock & Passphrase Gate controls
     $("btn-theme").addEventListener("click", function () { openSheet("sheet-theme"); });
     $("btn-sources").addEventListener("click", function () { openSheet("sheet-sources"); });
     $("scrim").addEventListener("click", closeSheets);
+
+    var lockBtn = $("btn-lock");
+    if (lockBtn) {
+      lockBtn.addEventListener("click", function () {
+        lockApp("");
+        toast("Locked");
+      });
+    }
+
+    var gateThemeBtn = $("btn-gate-theme");
+    if (gateThemeBtn) {
+      gateThemeBtn.addEventListener("click", function () { openSheet("sheet-theme"); });
+    }
+
+    var gateUnlockBtn = $("btn-gate-unlock");
+    if (gateUnlockBtn) {
+      gateUnlockBtn.addEventListener("click", verifyAndUnlock);
+    }
+
+    var gateInput = $("gate-input");
+    if (gateInput) {
+      gateInput.addEventListener("keydown", function (ev) {
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          verifyAndUnlock();
+        }
+      });
+    }
 
     document.querySelectorAll("[data-close-sheet]").forEach(function (btn) {
       btn.addEventListener("click", closeSheets);
@@ -925,6 +1444,9 @@
       if (map) map.refreshTheme();
       closeSearchDropdown();
       closeSheets();
+      if (IS_REMOTE) {
+        lockApp("");
+      }
       toast("Local data cleared");
     });
 
@@ -950,9 +1472,9 @@
       state.offline = false;
       failureStreak = 0;
       pollDelayMs = POLL_INTERVAL_MS;
-      if (map) map.retryFailedTiles();
-      if (window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
-        fetchVehicles();
+      if (!state.locked && map) map.retryFailedTiles();
+      if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
+        fetchVehicles(false);
       }
       renderStatus();
     });
@@ -960,15 +1482,40 @@
     document.addEventListener("visibilitychange", function () {
       if (document.hidden) {
         stopPolling();
-      } else if (window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused && !state.offline) {
+      } else if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused && !state.offline) {
         failureStreak = 0;
         pollDelayMs = POLL_INTERVAL_MS;
-        fetchVehicles();
+        fetchVehicles(false);
       }
     });
 
-    renderModeButtons();
-    renderStatus();
+    if (IS_REMOTE) {
+      if (startUnlocked) {
+        unlockApp(savedPass);
+        // Silently re-check saved passphrase against Worker when online so
+        // rotating ACCESS_PASSPHRASE revokes old devices even before Plane/Train is tapped.
+        if (!state.offline && WORKER_URL) {
+          window.fetch(WORKER_URL + "/api/auth", {
+            method: "GET",
+            cache: "no-store",
+            credentials: "omit",
+            referrerPolicy: "no-referrer",
+            headers: { "X-Access-Key": savedPass }
+          })
+            .then(function (resp) {
+              if (resp.status === 401 && !state.locked) {
+                lockApp("Passphrase expired or changed — enter it again.");
+              }
+            })
+            .catch(function () { /* Ignore transient network errors while offline/flaky. */ });
+        }
+      } else {
+        showGate("");
+      }
+    } else {
+      renderModeButtons();
+      renderStatus();
+    }
     registerServiceWorker();
   }
 

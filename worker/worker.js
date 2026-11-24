@@ -1,0 +1,361 @@
+/**
+ * Seclusa Transport — Cloudflare Worker passphrase-gated caching proxy.
+ *
+ * Purpose:
+ *   - Enforces a shared passphrase (X-Access-Key header) server-side before
+ *     making any upstream request to adsb.lol or railinfo.uk.
+ *   - Adds strict CORS headers only for origins listed in ALLOWED_ORIGINS.
+ *   - Caches one whole-UK plane snapshot and one whole-GB train snapshot across
+ *     all friends and family so upstream fair-use / daily limits are respected.
+ *   - Optional ADSB_API_KEY secret sends x-api-key to adsb.lol so your quota is
+ *     independent of shared Cloudflare egress IPs.
+ *
+ * Secrets (set via `wrangler secret put` or Cloudflare Dashboard — never commit):
+ *   - ACCESS_PASSPHRASE   (required) Shared friends-and-family passphrase
+ *   - ADSB_API_KEY        (optional) Free key from https://www.adsb.lol/mmb
+ *
+ * Non-secret vars (wrangler.toml or Dashboard):
+ *   - ALLOWED_ORIGINS     (required) Comma-separated GitHub Pages / app origins
+ *   - PLANE_CACHE_TTL_SEC (optional, default 60, clamped 30..600)
+ *   - TRAIN_CACHE_TTL_SEC (optional, default 30, clamped 20..300)
+ *   - PLANE_DAILY_MAX     (optional, default 450 keyless / 900 with ADSB_API_KEY)
+ */
+
+const ADSB_UK_URL = "https://api.adsb.lol/v2/point/54.0/-2.2/250";
+const RAILINFO_GB_URL = "https://api.railinfo.uk/map/trains";
+const WORKER_USER_AGENT = "SeclusaTransport-Worker/0.1 (+https://github.com)";
+const STALE_MAX_MS = 5 * 60 * 1000;
+const MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
+const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
+
+const encoder = new TextEncoder();
+
+export function parseAllowedOrigins(raw) {
+  if (!raw || typeof raw !== "string") return [];
+  return raw
+    .split(",")
+    .map((s) => s.trim().replace(/\/+$/, ""))
+    .filter((s) => /^https?:\/\/[^/\s]+$/i.test(s));
+}
+
+export function clampInt(raw, fallback, min, max) {
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+/**
+ * Constant-time string comparison via SHA-256 digests so input length or prefix
+ * timing cannot leak information about the passphrase.
+ */
+export async function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string") return false;
+  const subtle = globalThis.crypto && globalThis.crypto.subtle;
+  if (!subtle) return false;
+  const [da, db] = await Promise.all([
+    subtle.digest("SHA-256", encoder.encode(a)),
+    subtle.digest("SHA-256", encoder.encode(b)),
+  ]);
+  const ba = new Uint8Array(da);
+  const bb = new Uint8Array(db);
+  if (ba.length !== bb.length) return false;
+  let diff = 0;
+  for (let i = 0; i < ba.length; i++) {
+    diff |= ba[i] ^ bb[i];
+  }
+  return diff === 0;
+}
+
+export function buildCorsHeaders(origin, allowedOrigins) {
+  const headers = {
+    "Vary": "Origin",
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "no-referrer",
+    "Cache-Control": "no-store",
+  };
+  if (origin && allowedOrigins.includes(origin)) {
+    headers["Access-Control-Allow-Origin"] = origin;
+    headers["Access-Control-Allow-Methods"] = "GET, OPTIONS";
+    headers["Access-Control-Allow-Headers"] = "X-Access-Key";
+    headers["Access-Control-Expose-Headers"] =
+      "X-Seclusa-Stale, X-Seclusa-Notice, X-Seclusa-Cached-At, Retry-After";
+    headers["Access-Control-Max-Age"] = "86400";
+  }
+  return headers;
+}
+
+function jsonResponse(payload, status, extraHeaders) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...extraHeaders,
+    },
+  });
+}
+
+function utcDayKey(nowMs) {
+  return new Date(nowMs).toISOString().slice(0, 10);
+}
+
+function parseRetryAfterMs(headerVal, fallbackMs) {
+  if (!headerVal) return fallbackMs;
+  const seconds = Number(headerVal);
+  if (Number.isFinite(seconds) && seconds > 0) {
+    return Math.min(600_000, Math.max(30_000, Math.round(seconds * 1000)));
+  }
+  return fallbackMs;
+}
+
+export function createWorkerHandler(deps = {}) {
+  const fetchImpl = deps.fetchImpl || ((...args) => globalThis.fetch(...args));
+  const nowFn = deps.nowFn || (() => Date.now());
+  const getCache =
+    deps.getCache ||
+    (() => (typeof caches !== "undefined" && caches && caches.default ? caches.default : null));
+
+  const mem = {
+    planes: { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 },
+    trains: { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 },
+  };
+  const inflight = {
+    planes: null,
+    trains: null,
+  };
+
+  async function readEdgeCache(feedKey, ttlMs, nowMs) {
+    const cache = getCache();
+    if (!cache) return null;
+    try {
+      const cached = await cache.match(new Request(`${CACHE_ORIGIN}/v1/${feedKey}`));
+      if (!cached) return null;
+      const ts = Number(cached.headers.get("X-Cached-At") || "0");
+      if (!Number.isFinite(ts) || ts <= 0) return null;
+      const age = nowMs - ts;
+      if (age >= 0 && age < ttlMs) {
+        const body = await cached.text();
+        return { body, fetchedAt: ts };
+      }
+    } catch {
+      /* Ignore edge cache read failures; fall through to upstream. */
+    }
+    return null;
+  }
+
+  async function writeEdgeCache(feedKey, body, fetchedAt, ttlSec) {
+    const cache = getCache();
+    if (!cache) return;
+    try {
+      const resp = new Response(body, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/json; charset=utf-8",
+          "Cache-Control": `public, max-age=${ttlSec}`,
+          "X-Cached-At": String(fetchedAt),
+        },
+      });
+      await cache.put(new Request(`${CACHE_ORIGIN}/v1/${feedKey}`), resp);
+    } catch {
+      /* Edge cache writes are best-effort. */
+    }
+  }
+
+  async function fetchCachedFeed({ feedKey, url, ttlSec, dailyMax, extraUpstreamHeaders }) {
+    const nowMs = nowFn();
+    const ttlMs = ttlSec * 1000;
+    const slot = mem[feedKey];
+
+    // 1. Fresh in-memory isolate cache
+    if (slot.body && nowMs - slot.fetchedAt < ttlMs) {
+      return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: false, notice: "" };
+    }
+
+    // 2. Fresh Cloudflare edge cache (shared across isolates in same PoP)
+    const edgeHit = await readEdgeCache(feedKey, ttlMs, nowMs);
+    if (edgeHit) {
+      slot.body = edgeHit.body;
+      slot.fetchedAt = edgeHit.fetchedAt;
+      return { status: 200, body: edgeHit.body, fetchedAt: edgeHit.fetchedAt, stale: false, notice: "" };
+    }
+
+    // 3. Respect upstream 429 backoff
+    if (nowMs < slot.backoffUntil) {
+      const waitSec = Math.max(1, Math.ceil((slot.backoffUntil - nowMs) / 1000));
+      const msg = `Rate-limited by upstream; retrying in ${waitSec}s`;
+      if (slot.body && nowMs - slot.fetchedAt < STALE_MAX_MS) {
+        return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: msg };
+      }
+      return { status: 429, error: msg, retryAfter: waitSec };
+    }
+
+    // 4. Soft daily upstream cap seatbelt (UTC day)
+    const today = utcDayKey(nowMs);
+    if (slot.dayKey !== today) {
+      slot.dayKey = today;
+      slot.dayCount = 0;
+    }
+    if (dailyMax > 0 && slot.dayCount >= dailyMax) {
+      const msg = "Daily upstream budget reached for today";
+      if (slot.body && nowMs - slot.fetchedAt < STALE_MAX_MS) {
+        return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: msg };
+      }
+      return { status: 429, error: msg, retryAfter: 300 };
+    }
+
+    // 5. Coalesce concurrent upstream fetches
+    if (!inflight[feedKey]) {
+      inflight[feedKey] = (async () => {
+        try {
+          slot.dayCount += 1;
+          const reqHeaders = {
+            "User-Agent": WORKER_USER_AGENT,
+            "Accept": "application/json",
+            ...extraUpstreamHeaders,
+          };
+          const upstream = await fetchImpl(url, { method: "GET", headers: reqHeaders });
+          if (upstream.status === 429) {
+            const backoffMs = parseRetryAfterMs(upstream.headers.get("Retry-After"), 60_000);
+            slot.backoffUntil = nowFn() + backoffMs;
+            const waitSec = Math.max(1, Math.ceil(backoffMs / 1000));
+            const msg = `Rate-limited by upstream; retrying in ${waitSec}s`;
+            if (slot.body && nowFn() - slot.fetchedAt < STALE_MAX_MS) {
+              return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: msg };
+            }
+            return { status: 429, error: msg, retryAfter: waitSec };
+          }
+          if (!upstream.ok) {
+            const msg = `Upstream returned HTTP ${upstream.status}`;
+            if (slot.body && nowFn() - slot.fetchedAt < STALE_MAX_MS) {
+              return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: `Cached snapshot (${msg})` };
+            }
+            return { status: 502, error: msg };
+          }
+
+          const body = await upstream.text();
+          if (body.length > MAX_UPSTREAM_BYTES) {
+            return { status: 502, error: "Upstream payload exceeded size limit" };
+          }
+          // Sanity-check JSON object structure before caching
+          const trimmed = body.trimStart();
+          if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            return { status: 502, error: "Unexpected upstream payload" };
+          }
+
+          const fetchedAt = nowFn();
+          slot.body = body;
+          slot.fetchedAt = fetchedAt;
+          slot.backoffUntil = 0;
+          await writeEdgeCache(feedKey, body, fetchedAt, ttlSec);
+          return { status: 200, body, fetchedAt, stale: false, notice: "" };
+        } catch (err) {
+          const msg = err && err.message ? err.message : "Upstream fetch failed";
+          if (slot.body && nowFn() - slot.fetchedAt < STALE_MAX_MS) {
+            return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: `Cached snapshot (${msg})` };
+          }
+          return { status: 502, error: msg };
+        } finally {
+          inflight[feedKey] = null;
+        }
+      })();
+    }
+
+    return inflight[feedKey];
+  }
+
+  return async function handleRequest(request, env = {}) {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") || "";
+    const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS || "");
+    const cors = buildCorsHeaders(origin, allowedOrigins);
+
+    // Block cross-origin requests from unlisted origins before doing anything else.
+    if (origin && !allowedOrigins.includes(origin)) {
+      return jsonResponse({ ok: false, error: "Origin not allowed" }, 403, cors);
+    }
+
+    if (request.method === "OPTIONS") {
+      return new Response(null, { status: 204, headers: cors });
+    }
+
+    if (request.method !== "GET") {
+      return jsonResponse({ ok: false, error: "Method not allowed" }, 405, cors);
+    }
+
+    // Fail closed if passphrase secret has not been set in Cloudflare.
+    const expectedPassphrase = typeof env.ACCESS_PASSPHRASE === "string" ? env.ACCESS_PASSPHRASE.trim() : "";
+    if (!expectedPassphrase) {
+      return jsonResponse({ ok: false, error: "Proxy passphrase not configured" }, 503, cors);
+    }
+
+    // Require passphrase header on every API route (never read from URL query string).
+    const provided = (request.headers.get("X-Access-Key") || "").trim();
+    const valid = provided.length > 0 && (await constantTimeEqual(provided, expectedPassphrase));
+    if (!valid) {
+      return jsonResponse({ ok: false, error: "Invalid passphrase" }, 401, cors);
+    }
+
+    if (url.pathname === "/api/auth") {
+      return jsonResponse({ ok: true, modes: ["plane", "train"] }, 200, cors);
+    }
+
+    if (url.pathname === "/api/planes") {
+      const ttlSec = clampInt(env.PLANE_CACHE_TTL_SEC, 60, 30, 600);
+      const apiKey = typeof env.ADSB_API_KEY === "string" ? env.ADSB_API_KEY.trim() : "";
+      const defaultDailyMax = apiKey ? 900 : 450;
+      const dailyMax = clampInt(env.PLANE_DAILY_MAX, defaultDailyMax, 0, 50000);
+      const extraUpstreamHeaders = apiKey ? { "x-api-key": apiKey } : {};
+      const result = await fetchCachedFeed({
+        feedKey: "planes",
+        url: ADSB_UK_URL,
+        ttlSec,
+        dailyMax,
+        extraUpstreamHeaders,
+      });
+      if (result.status !== 200) {
+        const extra = result.retryAfter ? { "Retry-After": String(result.retryAfter) } : {};
+        return jsonResponse({ ok: false, error: result.error }, result.status, { ...cors, ...extra });
+      }
+      const respHeaders = {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Seclusa-Cached-At": new Date(result.fetchedAt).toISOString(),
+        ...cors,
+      };
+      if (result.stale) respHeaders["X-Seclusa-Stale"] = "1";
+      if (result.notice) respHeaders["X-Seclusa-Notice"] = result.notice;
+      return new Response(result.body, { status: 200, headers: respHeaders });
+    }
+
+    if (url.pathname === "/api/trains") {
+      const ttlSec = clampInt(env.TRAIN_CACHE_TTL_SEC, 30, 20, 300);
+      const result = await fetchCachedFeed({
+        feedKey: "trains",
+        url: RAILINFO_GB_URL,
+        ttlSec,
+        dailyMax: 0,
+        extraUpstreamHeaders: {},
+      });
+      if (result.status !== 200) {
+        const extra = result.retryAfter ? { "Retry-After": String(result.retryAfter) } : {};
+        return jsonResponse({ ok: false, error: result.error }, result.status, { ...cors, ...extra });
+      }
+      const respHeaders = {
+        "Content-Type": "application/json; charset=utf-8",
+        "X-Seclusa-Cached-At": new Date(result.fetchedAt).toISOString(),
+        ...cors,
+      };
+      if (result.stale) respHeaders["X-Seclusa-Stale"] = "1";
+      if (result.notice) respHeaders["X-Seclusa-Notice"] = result.notice;
+      return new Response(result.body, { status: 200, headers: respHeaders });
+    }
+
+    return jsonResponse({ ok: false, error: "Not found" }, 404, cors);
+  };
+}
+
+const defaultHandler = createWorkerHandler();
+
+export default {
+  fetch(request, env) {
+    return defaultHandler(request, env);
+  },
+};

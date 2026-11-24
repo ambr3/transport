@@ -30,6 +30,20 @@ App source code (**GPL-3.0**, see [LICENSE.txt](LICENSE.txt)) and live runtime d
 
 All transport modes start **off** on launch so no transport feed is fetched until you toggle `Bus`, `Train`, `Plane`, or `All`.
 
+## Deploy on GitHub Pages + Cloudflare Worker (friends & family)
+
+GitHub Pages cannot run `proxy/server.py`, and browsers block direct calls to `adsb.lol`, `railinfo.uk`, and the DfT bus ZIP via CORS. To share this PWA as a phone link with friends and family while protecting upstream API limits, deploy the tiny passphrase-gated Worker in `worker/`:
+
+1. **Create the Cloudflare Worker** from `worker/worker.js` (either paste `worker/worker.js` in the Cloudflare Dashboard or run `npx wrangler deploy` inside `worker/`).
+2. **Set Worker variables and secrets** (in Cloudflare Dashboard → *Settings → Variables and Secrets*, or via `wrangler secret put`):
+   - `ACCESS_PASSPHRASE` *(secret, required)* — shared friends-and-family passphrase; checked server-side before any upstream call or cache read.
+   - `ALLOWED_ORIGINS` *(var, required)* — your exact GitHub Pages origin, e.g. `https://<username>.github.io` (no trailing slash).
+   - `ADSB_API_KEY` *(secret, optional, recommended)* — free key from `https://www.adsb.lol/mmb` (500/day anonymous or 1,000/day adhoc) so your quota is independent of shared Cloudflare IPs.
+   - `PLANE_CACHE_TTL_SEC` *(optional, default `60`)* and `TRAIN_CACHE_TTL_SEC` *(optional, default `30`)*.
+3. **Point the PWA at your Worker:** set `workerUrl` in `static/js/config.js` to your Worker URL (e.g. `https://seclusa-transport-proxy.<subdomain>.workers.dev`). Never put the passphrase or any API key in `static/js/config.js`.
+4. *(Optional hardening)* Replace `https://*.workers.dev` in `index.html`’s `Content-Security-Policy` with your exact Worker origin.
+5. **Upload to GitHub Pages** (repo root). On `127.0.0.1` the app continues using `proxy/server.py`; on GitHub Pages it shows the passphrase lock screen first, then loads OpenStreetMap tiles directly (`strict-origin-when-cross-origin` Referer per OSM policy), UK planes and GB trains through your Worker, and UK buses from `bustimes.org` when zoomed in.
+
 ## Run tests
 
 ```bash

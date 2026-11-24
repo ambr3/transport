@@ -12,17 +12,20 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.1.1">
+  <meta name="version" content="0.2.0">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
 
   <!--
-    Strict same-origin CSP: browser connects only to 127.0.0.1 ('self').
-    OpenStreetMap tiles and transport feeds pass through the local Python proxy.
-    No inline scripts, no inline styles, no third-party hosts.
+    Strict CSP:
+      - Local proxy mode (proxy/server.py) sends an even tighter HTTP CSP header
+        with same-origin 'self' only.
+      - GitHub Pages mode allows direct OpenStreetMap tiles, bustimes.org buses,
+        and your passphrase-gated Cloudflare Worker (*.workers.dev).
+    No inline scripts, no inline styles, no third-party scripts or trackers.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://bustimes.org https://*.workers.dev; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
 
   <title>Seclusa Transport</title>
 
@@ -58,6 +61,13 @@
           <span class="region-tag">UK</span>
         </div>
         <div class="hud-actions">
+          <button
+            type="button"
+            class="pill-btn"
+            id="btn-lock"
+            title="Lock app and forget passphrase on this device"
+            hidden
+          >Lock</button>
           <button
             type="button"
             class="pill-btn"
@@ -175,7 +185,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.1.1</span>
+      · <span id="app-version">v0.2.0</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -276,13 +286,13 @@
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong>Buses (England) — UK Bus Open Data Service</strong>
+          <strong id="source-bus-title">Buses (England) — UK Bus Open Data Service</strong>
           <span class="source-licence">UK Government open data</span>
         </div>
-        <p class="source-desc">
+        <p class="source-desc" id="source-bus-desc">
           Bus companies across England send their live bus locations to the UK Department for Transport’s free public bus service. Every 35 seconds (while Bus is turned on), this app fetches the whole-England picture, ignores any bus that hasn’t checked in for over 15 minutes, and picks out only the buses in the area you are looking at — so nobody sees which town, route, or bus stop you are checking. Covers England (plus English routes crossing into neighbouring countries); Scotland and Wales use separate services.
         </p>
-        <p class="source-credit">
+        <p class="source-credit" id="source-bus-credit">
           Contains public sector information licensed under the Open Government Licence v3.0. Source: Department for Transport (data.bus-data.dft.gov.uk). Independent app — not run by the government or any bus company.
         </p>
       </article>
@@ -311,7 +321,7 @@
 
   <div class="sheet-block">
     <p class="sheet-label">What goes out over the internet</p>
-    <p class="sheet-hint">
+    <p class="sheet-hint" id="sources-network-note">
       Only the squares of map you look at on screen, plus the whole-UK plane, England bus, and Britain train snapshots — and only while you actually have those buttons switched on.
     </p>
   </div>
@@ -322,11 +332,57 @@
   </div>
 </section>
 
+<!-- Passphrase gate (GitHub Pages / remote mode only; hidden in local 127.0.0.1 mode) -->
+<section
+  class="gate-overlay"
+  id="passphrase-gate"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="gate-title"
+  hidden
+>
+  <div class="gate-card">
+    <div class="gate-head">
+      <div class="hud-brand">
+        <h2 class="brand-title" id="gate-title">Seclusa Transport</h2>
+        <span class="region-tag">UK</span>
+      </div>
+      <button type="button" class="pill-btn pill-btn--accent" id="btn-gate-theme">Theme</button>
+    </div>
+
+    <p class="gate-desc" id="gate-desc">
+      Friends &amp; family access. Enter the shared passphrase to unlock the map and live UK plane, bus, and train feeds.
+    </p>
+
+    <div class="gate-field">
+      <label class="sr-only" for="gate-input">Shared passphrase</label>
+      <input
+        type="password"
+        id="gate-input"
+        class="gate-input"
+        placeholder="Enter passphrase"
+        autocomplete="current-password"
+        autocapitalize="off"
+        spellcheck="false"
+      >
+      <button type="button" class="btn btn--accent" id="btn-gate-unlock">Unlock</button>
+    </div>
+
+    <p class="gate-error" id="gate-error" role="alert" hidden></p>
+
+    <p class="gate-note">
+      Verified server-side by your Cloudflare Worker before any map tile or live transport request is made. No accounts, no tracking, no GPS.
+    </p>
+  </div>
+</section>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="static/js/store.js"></script>
+<script src="static/js/config.js"></script>
 <script src="static/js/theme.js"></script>
 <script src="static/js/geo.js"></script>
+<script src="static/js/feeds.js"></script>
 <script src="static/js/search.js"></script>
 <script src="static/js/map.js"></script>
 <script src="static/js/app.js"></script>

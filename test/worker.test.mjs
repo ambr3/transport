@@ -1,0 +1,252 @@
+/* Unit tests for worker/worker.js (Cloudflare Worker passphrase-gated proxy).
+   Zero dependencies: run with `node --test test/*.test.mjs`. */
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createWorkerHandler, constantTimeEqual, parseAllowedOrigins } from "../worker/worker.js";
+
+const ORIGIN = "https://example.github.io";
+const ENV = {
+  ACCESS_PASSPHRASE: "correct-horse-battery-staple",
+  ALLOWED_ORIGINS: `${ORIGIN}, https://transport.example.uk/`,
+  PLANE_CACHE_TTL_SEC: "60",
+  TRAIN_CACHE_TTL_SEC: "30",
+};
+
+test("parseAllowedOrigins trims trailing slashes and rejects non-origin strings", () => {
+  assert.deepEqual(
+    parseAllowedOrigins("https://a.github.io/, https://b.example.uk , invalid, javascript:alert(1)"),
+    ["https://a.github.io", "https://b.example.uk"]
+  );
+});
+
+test("constantTimeEqual matches identical passphrases and rejects mismatches", async () => {
+  assert.equal(await constantTimeEqual("alpha-123", "alpha-123"), true);
+  assert.equal(await constantTimeEqual("alpha-123", "alpha-124"), false);
+  assert.equal(await constantTimeEqual("short", "much-longer-value"), false);
+});
+
+test("worker fails closed (503) when ACCESS_PASSPHRASE is not configured", async () => {
+  let upstreamCalls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const req = new Request("https://worker.example.workers.dev/api/planes", {
+    headers: { Origin: ORIGIN, "X-Access-Key": "anything" },
+  });
+  const resp = await handler(req, { ALLOWED_ORIGINS: ORIGIN });
+  assert.equal(resp.status, 503);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("worker rejects wrong or missing passphrase with 401 and makes zero upstream calls", async () => {
+  let upstreamCalls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const missing = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN },
+    }),
+    ENV
+  );
+  assert.equal(missing.status, 401);
+  assert.equal(missing.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+  assert.equal(missing.headers.get("Cache-Control"), "no-store");
+
+  const wrong = await handler(
+    new Request("https://worker.example.workers.dev/api/trains", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong-passphrase" },
+    }),
+    ENV
+  );
+  assert.equal(wrong.status, 401);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("worker blocks disallowed origins on preflight and GET without echoing CORS", async () => {
+  let upstreamCalls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const preflightBad = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      method: "OPTIONS",
+      headers: { Origin: "https://evil.example" },
+    }),
+    ENV
+  );
+  assert.equal(preflightBad.status, 403);
+  assert.equal(preflightBad.headers.get("Access-Control-Allow-Origin"), null);
+
+  const preflightGood = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      method: "OPTIONS",
+      headers: { Origin: ORIGIN },
+    }),
+    ENV
+  );
+  assert.equal(preflightGood.status, 204);
+  assert.equal(preflightGood.headers.get("Access-Control-Allow-Origin"), ORIGIN);
+  assert.equal(preflightGood.headers.get("Access-Control-Allow-Headers"), "X-Access-Key");
+
+  const getBadOrigin = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: "https://evil.example", "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(getBadOrigin.status, 403);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("/api/auth verifies passphrase with zero upstream fetches", async () => {
+  let upstreamCalls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      upstreamCalls += 1;
+      return new Response("{}", { status: 200 });
+    },
+  });
+
+  const resp = await handler(
+    new Request("https://worker.example.workers.dev/api/auth", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.ok, true);
+  assert.equal(upstreamCalls, 0);
+});
+
+test("/api/planes caches responses, passes ADSB_API_KEY, and serves stale on 429 backoff", async () => {
+  let now = 1_760_000_000_000;
+  const calls = [];
+  let mode = "ok";
+
+  const handler = createWorkerHandler({
+    nowFn: () => now,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, headers: init.headers });
+      if (mode === "429") {
+        return new Response("Too Many Requests", {
+          status: 429,
+          headers: { "Retry-After": "90" },
+        });
+      }
+      return new Response(JSON.stringify({ now, ac: [{ hex: "40093b", lat: 51.5, lon: -0.1 }] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    },
+  });
+
+  const envWithKey = { ...ENV, ADSB_API_KEY: "secret-adsb-key" };
+  const makeReq = () =>
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    });
+
+  // First call hits upstream with x-api-key
+  const r1 = await handler(makeReq(), envWithKey);
+  assert.equal(r1.status, 200);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].headers["x-api-key"], "secret-adsb-key");
+  assert.equal(calls[0].headers["X-Access-Key"], undefined);
+
+  // Second call within 60s TTL serves cache with zero extra upstream calls
+  now += 20_000;
+  const r2 = await handler(makeReq(), envWithKey);
+  assert.equal(r2.status, 200);
+  assert.equal(calls.length, 1);
+
+  // After TTL expires, upstream returns 429 -> Worker backs off and returns recent stale snapshot
+  now += 50_000;
+  mode = "429";
+  const r3 = await handler(makeReq(), envWithKey);
+  assert.equal(r3.status, 200);
+  assert.equal(r3.headers.get("X-Seclusa-Stale"), "1");
+  assert.match(r3.headers.get("X-Seclusa-Notice") || "", /Rate-limited/);
+  assert.equal(calls.length, 2);
+
+  // Call during backoff window does not touch upstream again
+  now += 15_000;
+  const r4 = await handler(makeReq(), envWithKey);
+  assert.equal(r4.status, 200);
+  assert.equal(r4.headers.get("X-Seclusa-Stale"), "1");
+  assert.equal(calls.length, 2);
+});
+
+test("/api/trains caches whole-GB snapshot across requests", async () => {
+  let now = 1_760_000_000_000;
+  let calls = 0;
+  const handler = createWorkerHandler({
+    nowFn: () => now,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ generated_at: "2026-11-24T21:00:00Z", trains: [] }), {
+        status: 200,
+      });
+    },
+  });
+
+  const makeReq = () =>
+    new Request("https://worker.example.workers.dev/api/trains", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    });
+
+  const r1 = await handler(makeReq(), ENV);
+  assert.equal(r1.status, 200);
+  assert.equal(calls, 1);
+
+  now += 10_000;
+  const r2 = await handler(makeReq(), ENV);
+  assert.equal(r2.status, 200);
+  assert.equal(calls, 1);
+
+  now += 25_000;
+  const r3 = await handler(makeReq(), ENV);
+  assert.equal(r3.status, 200);
+  assert.equal(calls, 2);
+});
+
+test("daily plane cap seatbelt blocks further upstream calls once reached", async () => {
+  let now = 1_760_000_000_000;
+  let calls = 0;
+  const handler = createWorkerHandler({
+    nowFn: () => now,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(JSON.stringify({ now, ac: [] }), { status: 200 });
+    },
+  });
+
+  const tightEnv = { ...ENV, PLANE_CACHE_TTL_SEC: "30", PLANE_DAILY_MAX: "1" };
+  const makeReq = () =>
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    });
+
+  const r1 = await handler(makeReq(), tightEnv);
+  assert.equal(r1.status, 200);
+  assert.equal(calls, 1);
+
+  // Expire both TTL and stale window so daily budget cap triggers 429
+  now += 400_000;
+  const r2 = await handler(makeReq(), tightEnv);
+  assert.equal(r2.status, 429);
+  assert.equal(calls, 1);
+});

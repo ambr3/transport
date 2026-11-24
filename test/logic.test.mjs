@@ -67,6 +67,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
     _v: {
       "seclusa.transport.data": "{}",
       "seclusa.transport.recents": "[]",
+      "seclusa.transport.passphrase": "family-secret",
       "seclusa.settings": "{}",
       "somebody.elses.key": "keep me",
     },
@@ -75,11 +76,124 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
     removeItem(k) { delete this._v[k]; },
   };
   const { Store } = load("store.js", { localStorage: storage });
+  assert.equal(Store.getPassphrase(), "family-secret");
+  Store.setPassphrase("  next-pass  ");
+  assert.equal(Store.getPassphrase(), "next-pass");
   Store.clearAll();
   assert.equal(storage.getItem("seclusa.transport.data"), null);
   assert.equal(storage.getItem("seclusa.transport.recents"), null);
+  assert.equal(storage.getItem("seclusa.transport.passphrase"), null);
   assert.equal(storage.getItem("seclusa.settings"), null);
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
+});
+
+/* --------------------------------------------------------- config & feeds */
+
+const { TransportConfig } = load("config.js");
+const { TransportFeeds } = load("feeds.js");
+
+test("runtime mode switches cleanly between loopback local proxy and GitHub Pages remote", () => {
+  assert.equal(TransportConfig.detectRuntimeMode("127.0.0.1", {}), "local");
+  assert.equal(TransportConfig.detectRuntimeMode("localhost", {}), "local");
+  assert.equal(TransportConfig.detectRuntimeMode("::1", {}), "local");
+  assert.equal(TransportConfig.detectRuntimeMode("127.0.0.1", { forceRemote: true }), "remote");
+  assert.equal(TransportConfig.detectRuntimeMode("example.github.io", {}), "remote");
+
+  assert.equal(
+    TransportConfig.normalizeWorkerUrl("https://proxy.example.workers.dev/"),
+    "https://proxy.example.workers.dev"
+  );
+  assert.equal(TransportConfig.normalizeWorkerUrl("http://insecure.example.com"), "");
+  assert.equal(TransportConfig.normalizeWorkerUrl(""), "");
+});
+
+test("client-side feed parsers normalize adsb.lol, railinfo.uk, and bustimes.org payloads", () => {
+  const planes = TransportFeeds.parseReadsbPayload({
+    now: 1700000000000,
+    ac: [
+      {
+        hex: "40093b",
+        flight: "BAW1442 ",
+        r: "G-EUUU",
+        t: "A320",
+        lat: 51.47,
+        lon: -0.45,
+        alt_baro: 12000,
+        gs: 320.4,
+        track: 270.12,
+        baro_rate: 1500,
+        squawk: "1234",
+      },
+      { hex: "bad", lat: 999, lon: 0 },
+    ],
+  });
+  assert.equal(planes.length, 1);
+  assert.equal(planes[0].id, "plane-40093b");
+  assert.equal(planes[0].title, "BAW1442");
+  assert.equal(planes[0].fields.altitudeFt, 12000);
+  assert.equal(planes[0].fields.groundSpeedKt, 320);
+
+  const trains = TransportFeeds.parseRailinfoPayload({
+    generated_at: "2026-11-24T21:00:00Z",
+    trains: [
+      {
+        id: "t1",
+        lat: 51.53,
+        lon: -0.12,
+        origin: "London King's Cross",
+        destination: "Edinburgh",
+        operator: "LNER",
+        link_crs: "KGX",
+        link_dep: "1800",
+        status: "delayed",
+        delay_min: 4,
+        last: { name: "Stevenage", crs: "SVG", time: "18:22" },
+        next: { name: "Peterborough", crs: "PBO", est: "18:54" },
+      },
+    ],
+  });
+  assert.equal(trains.length, 1);
+  assert.equal(trains[0].id, "train-t1");
+  assert.equal(trains[0].positionType, "estimate");
+  assert.equal(trains[0].fields.status, "4 min late");
+  assert.equal(trains[0].fields.delayMinutes, 4);
+
+  const nowMs = Date.parse("2026-11-24T21:10:00Z");
+  const buses = TransportFeeds.parseBustimesPayload(
+    [
+      {
+        id: 101,
+        coordinates: [-0.1278, 51.5074],
+        heading: 90,
+        datetime: "2026-11-24T21:08:00Z",
+        destination: "Victoria",
+        service: { line_name: "38" },
+        vehicle: { name: "Arriva London", reg: "LTZ1234" },
+        delay: 180,
+      },
+      {
+        id: 102,
+        coordinates: [-0.12, 51.5],
+        datetime: "2026-11-24T20:00:00Z", // stale (>15 min)
+        service: { line_name: "9" },
+      },
+    ],
+    { nowMs }
+  );
+  assert.equal(buses.length, 1);
+  assert.equal(buses[0].id, "bus-bt-101");
+  assert.equal(buses[0].title, "Bus 38 → Victoria");
+  assert.equal(buses[0].fields.status, "3 min late");
+  assert.equal(buses[0].fields.delayMinutes, 3);
+
+  const filtered = TransportFeeds.filterAndCapVehicles(
+    [planes[0], trains[0], buses[0]],
+    { south: 51.4, west: -0.5, north: 51.6, east: 0.0 },
+    2
+  );
+  assert.equal(filtered.totalInBbox, 3);
+  assert.equal(filtered.truncated, true);
+  assert.equal(filtered.vehicles.length, 2);
 });
 
 /* -------------------------------------------------------------------- geo */
@@ -132,6 +246,40 @@ test("zoomAroundPoint keeps the geographic coordinate under the anchor fixed", (
   const after = Geo.screenToLatLon(anchorX, anchorY, nextView, 1000, 700);
   assert.ok(Math.abs(before.lat - after.lat) < 1e-5);
   assert.ok(Math.abs(before.lon - after.lon) < 1e-5);
+});
+
+test("clusterVehicles merges a crowded cell and keeps markers separate when zoomed in", () => {
+  assert.deepEqual(Geo.clusterVehicles([], Geo.UK_VIEW, 800, 600), []);
+  assert.deepEqual(Geo.clusterVehicles(null, Geo.UK_VIEW, 800, 600), []);
+
+  const one = Geo.clusterVehicles(
+    [{ id: "solo", type: "plane", lat: 51.5, lon: -0.12 }],
+    { lat: 54.35, lon: -2.4, zoom: 6 },
+    800,
+    600
+  );
+  assert.equal(one.length, 1);
+  assert.equal(one[0].kind, "vehicle");
+  assert.equal(one[0].vehicle.id, "solo");
+
+  const pair = [
+    { id: "a", type: "plane", lat: 51.5, lon: -0.12 },
+    { id: "b", type: "bus", lat: 51.52, lon: -0.1 },
+  ];
+  const zoomedOut = Geo.clusterVehicles(pair, { lat: 54.35, lon: -2.4, zoom: 6 }, 800, 600);
+  assert.equal(zoomedOut.length, 1);
+  assert.equal(zoomedOut[0].kind, "cluster");
+  assert.equal(zoomedOut[0].count, 2);
+  assert.equal(zoomedOut[0].modes.plane, 1);
+  assert.equal(zoomedOut[0].modes.bus, 1);
+
+  const zoomedIn = Geo.clusterVehicles(pair, { lat: 51.51, lon: -0.11, zoom: 12 }, 800, 600);
+  assert.equal(zoomedIn.length, 2);
+  assert.ok(zoomedIn.every((item) => item.kind === "vehicle"));
+
+  const bubble = Geo.hitScreenItem(zoomedOut, zoomedOut[0].x, zoomedOut[0].y);
+  assert.equal(bubble && bubble.kind, "cluster");
+  assert.equal(Geo.hitScreenItem(zoomedOut, 0, 0), null);
 });
 
 test("findVehicleAtPoint picks the closest marker inside hit radius", () => {
