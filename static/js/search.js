@@ -218,9 +218,9 @@
       if (!key || seen[key]) continue;
       seen[key] = true;
       fresh.push({
-        id: String(item.id || key),
+        id: String(item.id || key).slice(0, 160),
         kind: item.kind === "vehicle" || item.kind === "place" ? item.kind : "query",
-        mode: typeof item.mode === "string" ? item.mode : null,
+        mode: item.mode === "plane" || item.mode === "bus" || item.mode === "train" ? item.mode : null,
         label: String(item.label || item.query || "").slice(0, 120),
         meta: String(item.meta || "").slice(0, 120),
         query: String(item.query || item.label || "").slice(0, 120),

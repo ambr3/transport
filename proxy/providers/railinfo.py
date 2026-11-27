@@ -220,11 +220,11 @@ class RailInfoProvider(VehicleProvider):
         self._cached_iso: str | None = None
 
     def _refresh_if_needed(self, ts: float) -> tuple[list[dict[str, Any]], str | None, str | None, bool]:
-        if self._cached_vehicles and (ts - self._cached_at) < self.cache_ttl_seconds:
+        if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
             return (self._cached_vehicles, self._cached_iso, None, False)
 
         with self._lock:
-            if self._cached_vehicles and (ts - self._cached_at) < self.cache_ttl_seconds:
+            if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
                 return (self._cached_vehicles, self._cached_iso, None, False)
 
             try:
@@ -236,7 +236,7 @@ class RailInfoProvider(VehicleProvider):
                 self._cached_iso = iso
                 return (parsed, iso, None, False)
             except Exception as exc:
-                if self._cached_vehicles and (ts - self._cached_at) < 300.0:
+                if self._cached_iso is not None and (ts - self._cached_at) < 300.0:
                     return (self._cached_vehicles, self._cached_iso, f"Using cached snapshot: {exc}", True)
                 return ([], None, str(exc), False)
 

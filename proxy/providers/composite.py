@@ -139,8 +139,9 @@ class CompositeProvider(VehicleProvider):
 
         for mode, _ in active_pairs:
             res = results.get(mode, {})
-            if res.get("fetchedAt"):
-                latest_iso = res["fetchedAt"]
+            fetched = res.get("fetchedAt")
+            if fetched and (latest_iso is None or fetched > latest_iso):
+                latest_iso = fetched
             for k, v in (res.get("sources") or {}).items():
                 combined_sources[k] = v
             mode_list = res.get("vehicles") or []

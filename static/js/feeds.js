@@ -48,10 +48,36 @@
     var totalInBbox = matched.length;
     var truncated = totalInBbox > cap;
     return {
-      vehicles: truncated ? matched.slice(0, cap) : matched,
+      vehicles: truncated ? sampleAcrossModes(matched, cap) : matched,
       totalInBbox: totalInBbox,
       truncated: truncated
     };
+  }
+
+  function sampleAcrossModes(list, cap) {
+    var buckets = { plane: [], train: [], bus: [], other: [] };
+    for (var i = 0; i < list.length; i++) {
+      var v = list[i];
+      var key = v && (v.type === "plane" || v.type === "train" || v.type === "bus") ? v.type : "other";
+      buckets[key].push(v);
+    }
+    var order = ["plane", "train", "bus", "other"];
+    var idx = { plane: 0, train: 0, bus: 0, other: 0 };
+    var out = [];
+    while (out.length < cap) {
+      var added = false;
+      for (var k = 0; k < order.length; k++) {
+        var name = order[k];
+        if (idx[name] < buckets[name].length) {
+          out.push(buckets[name][idx[name]]);
+          idx[name] += 1;
+          added = true;
+          if (out.length >= cap) break;
+        }
+      }
+      if (!added) break;
+    }
+    return out;
   }
 
   // ------------------------------------------------------------------ planes

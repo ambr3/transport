@@ -84,6 +84,10 @@ export function buildCorsHeaders(origin, allowedOrigins) {
   return headers;
 }
 
+function headerSafe(value) {
+  return String(value || "").replace(/[\r\n]+/g, " ").slice(0, 180);
+}
+
 function jsonResponse(payload, status, extraHeaders) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -206,7 +210,6 @@ export function createWorkerHandler(deps = {}) {
     if (!inflight[feedKey]) {
       inflight[feedKey] = (async () => {
         try {
-          slot.dayCount += 1;
           const reqHeaders = {
             "User-Agent": WORKER_USER_AGENT,
             "Accept": "application/json",
@@ -245,6 +248,7 @@ export function createWorkerHandler(deps = {}) {
           slot.body = body;
           slot.fetchedAt = fetchedAt;
           slot.backoffUntil = 0;
+          if (dailyMax > 0) slot.dayCount += 1;
           await writeEdgeCache(feedKey, body, fetchedAt, ttlSec);
           return { status: 200, body, fetchedAt, stale: false, notice: "" };
         } catch (err) {
@@ -260,6 +264,37 @@ export function createWorkerHandler(deps = {}) {
     }
 
     return inflight[feedKey];
+  }
+
+  const AUTH_WINDOW_MS = 10 * 60 * 1000;
+  const AUTH_MAX_FAILS = 30;
+  const authFails = new Map();
+
+  function clientKey(request) {
+    return (request.headers.get("CF-Connecting-IP") || "unknown").slice(0, 64);
+  }
+
+  function authBlocked(key, nowMs) {
+    const recent = (authFails.get(key) || []).filter((t) => nowMs - t < AUTH_WINDOW_MS);
+    if (recent.length) {
+      authFails.set(key, recent);
+    } else {
+      authFails.delete(key);
+    }
+    return recent.length >= AUTH_MAX_FAILS;
+  }
+
+  function noteAuthFail(key, nowMs) {
+    if (authFails.size > 500) {
+      for (const [k, times] of authFails) {
+        const kept = times.filter((t) => nowMs - t < AUTH_WINDOW_MS);
+        if (kept.length) authFails.set(k, kept);
+        else authFails.delete(k);
+      }
+    }
+    const recent = (authFails.get(key) || []).filter((t) => nowMs - t < AUTH_WINDOW_MS);
+    recent.push(nowMs);
+    authFails.set(key, recent);
   }
 
   return async function handleRequest(request, env = {}) {
@@ -289,8 +324,13 @@ export function createWorkerHandler(deps = {}) {
 
     // Require passphrase header on every API route (never read from URL query string).
     const provided = (request.headers.get("X-Access-Key") || "").trim();
+    const who = clientKey(request);
+    if (authBlocked(who, nowFn())) {
+      return jsonResponse({ ok: false, error: "Too many attempts" }, 429, { ...cors, "Retry-After": "60" });
+    }
     const valid = provided.length > 0 && (await constantTimeEqual(provided, expectedPassphrase));
     if (!valid) {
+      noteAuthFail(who, nowFn());
       return jsonResponse({ ok: false, error: "Invalid passphrase" }, 401, cors);
     }
 
@@ -321,7 +361,7 @@ export function createWorkerHandler(deps = {}) {
         ...cors,
       };
       if (result.stale) respHeaders["X-Seclusa-Stale"] = "1";
-      if (result.notice) respHeaders["X-Seclusa-Notice"] = result.notice;
+      if (result.notice) respHeaders["X-Seclusa-Notice"] = headerSafe(result.notice);
       return new Response(result.body, { status: 200, headers: respHeaders });
     }
 
@@ -344,7 +384,7 @@ export function createWorkerHandler(deps = {}) {
         ...cors,
       };
       if (result.stale) respHeaders["X-Seclusa-Stale"] = "1";
-      if (result.notice) respHeaders["X-Seclusa-Notice"] = result.notice;
+      if (result.notice) respHeaders["X-Seclusa-Notice"] = headerSafe(result.notice);
       return new Response(result.body, { status: 200, headers: respHeaders });
     }
 

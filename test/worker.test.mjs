@@ -250,3 +250,38 @@ test("daily plane cap seatbelt blocks further upstream calls once reached", asyn
   assert.equal(r2.status, 429);
   assert.equal(calls, 1);
 });
+
+test("worker throttles repeated wrong passphrases and does not burn daily cap on upstream failures", async () => {
+  let now = 1_760_000_000_000;
+  let calls = 0;
+  const handler = createWorkerHandler({
+    nowFn: () => now,
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) return new Response("bad gateway", { status: 502 });
+      return new Response(JSON.stringify({ now, ac: [] }), { status: 200 });
+    },
+  });
+
+  // Upstream 502 does not spend the 1-per-day budget, so recovery succeeds.
+  const tightEnv = { ...ENV, PLANE_CACHE_TTL_SEC: "30", PLANE_DAILY_MAX: "1" };
+  const planeReq = () =>
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE, "CF-Connecting-IP": "198.51.100.1" },
+    });
+  assert.equal((await handler(planeReq(), tightEnv)).status, 502);
+  assert.equal((await handler(planeReq(), tightEnv)).status, 200);
+  assert.equal(calls, 2);
+
+  // 30 wrong passphrase tries from one IP trigger 429 on try 31.
+  const badReq = () =>
+    new Request("https://worker.example.workers.dev/api/auth", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong", "CF-Connecting-IP": "198.51.100.9" },
+    });
+  for (let i = 0; i < 30; i += 1) {
+    assert.equal((await handler(badReq(), ENV)).status, 401);
+  }
+  const blocked = await handler(badReq(), ENV);
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get("Retry-After"), "60");
+});

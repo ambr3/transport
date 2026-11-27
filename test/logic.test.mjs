@@ -89,7 +89,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
 
 /* --------------------------------------------------------- config & feeds */
 
-const { TransportConfig } = load("config.js");
+const { TransportConfig, TRANSPORT_CONFIG } = load("config.js");
 const { TransportFeeds } = load("feeds.js");
 
 test("runtime mode switches cleanly between loopback local proxy and GitHub Pages remote", () => {
@@ -415,6 +415,11 @@ test("PWA manifest, service worker precache, and home screen icons are complete"
     assert.ok(bytes.length > 200, `icon looks empty: ${icon.src}`);
     if (icon.type === "image/png") {
       assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+      const [wantW, wantH] = icon.sizes.split("x").map(Number);
+      const gotW = bytes.readUInt32BE(16);
+      const gotH = bytes.readUInt32BE(20);
+      assert.equal(gotW, wantW, `PNG width mismatch for ${icon.src}`);
+      assert.equal(gotH, wantH, `PNG height mismatch for ${icon.src}`);
     } else if (icon.type === "image/svg+xml") {
       const svg = bytes.toString("utf8");
       assert.equal(svg.includes("REPLACE ME"), false, "icon.svg must not contain template placeholder");
@@ -422,8 +427,48 @@ test("PWA manifest, service worker precache, and home screen icons are complete"
     }
   }
 
-  const appleIcon = join(appRoot, "static", "icons", "apple-touch-icon.png");
-  assert.ok(existsSync(appleIcon), "apple-touch-icon.png must exist");
-  const appleBytes = readFileSync(appleIcon);
-  assert.deepEqual([...appleBytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  const extraPngs = [
+    ["static/icons/icon-16.png", 16],
+    ["static/icons/icon-32.png", 32],
+    ["static/icons/apple-touch-icon.png", 180],
+  ];
+  for (const [rel, size] of extraPngs) {
+    const filePath = join(appRoot, rel);
+    assert.ok(existsSync(filePath), `missing icon: ${rel}`);
+    const bytes = readFileSync(filePath);
+    assert.deepEqual([...bytes.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+    assert.equal(bytes.readUInt32BE(16), size, `width mismatch for ${rel}`);
+    assert.equal(bytes.readUInt32BE(20), size, `height mismatch for ${rel}`);
+  }
+
+  const icoPath = join(appRoot, "favicon.ico");
+  assert.ok(existsSync(icoPath), "favicon.ico must exist");
+  const icoBytes = readFileSync(icoPath);
+  assert.deepEqual([...icoBytes.subarray(0, 4)], [0, 0, 1, 0], "favicon.ico must have valid ICO header");
+
+  // Every entry in sw.js PRECACHE must exist on disk.
+  const swSrc = readFileSync(join(appRoot, "sw.js"), "utf8");
+  const precacheBlock = swSrc.match(/const PRECACHE = \[([\s\S]*?)\];/);
+  assert.ok(precacheBlock, "sw.js must define PRECACHE");
+  const urls = [...precacheBlock[1].matchAll(/"([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(urls.length >= 15);
+  for (const rel of urls) {
+    if (rel === "./") continue;
+    const p = join(appRoot, rel.replace(/^\.\//, ""));
+    assert.ok(existsSync(p), `missing SW precache asset: ${rel}`);
+  }
+
+  // Version strings stay aligned across manifest, SW, index, and offline pages.
+  const indexHtml = readFileSync(join(appRoot, "index.html"), "utf8");
+  const offlineHtml = readFileSync(join(appRoot, "offline.html"), "utf8");
+  assert.ok(swSrc.includes(`const VERSION = "${manifest.version}";`));
+  assert.ok(indexHtml.includes(`<meta name="version" content="${manifest.version}">`));
+  assert.ok(indexHtml.includes(`>v${manifest.version}<`));
+  assert.ok(offlineHtml.includes(`>v${manifest.version}<`));
+
+  // Configured workerUrl must be allowed by index.html CSP connect-src.
+  const workerOrigin = TransportConfig.normalizeWorkerUrl(TRANSPORT_CONFIG.workerUrl);
+  if (workerOrigin) {
+    assert.ok(indexHtml.includes(workerOrigin), `index.html CSP missing workerUrl ${workerOrigin}`);
+  }
 });

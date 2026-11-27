@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Privacy-focused live UK plane, bus, and train map served locally on this device.">
+  <meta name="description" content="Privacy-focused live UK plane, bus, and train map.">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.2.0">
+  <meta name="version" content="0.2.1">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -33,7 +33,10 @@
   <link rel="stylesheet" href="static/css/seclusa-base.css">
   <link rel="stylesheet" href="static/css/app.css">
   <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="static/icons/icon.svg" type="image/svg+xml">
+  <link rel="icon" href="static/icons/icon-32.png" sizes="32x32" type="image/png">
+  <link rel="icon" href="static/icons/icon-16.png" sizes="16x16" type="image/png">
   <link rel="icon" href="static/icons/icon-192.png" sizes="192x192" type="image/png">
   <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
 </head>
@@ -185,7 +188,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.2.0</span>
+      · <span id="app-version">v0.2.1</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -264,7 +267,7 @@
           <span class="source-licence">Free open map</span>
         </div>
         <p class="source-desc">
-          The streets, towns, and coastlines come from OpenStreetMap, a free map of the world made by volunteers. This app only fetches the small squares of map you are looking at right now, and saves them on your own device for 14 days so you don’t have to fetch the same streets again. It never downloads whole towns or countries in the background.
+          The streets, towns, and coastlines come from OpenStreetMap, a free map of the world made by volunteers. This app only fetches the small squares of map you are looking at right now. On the computer-only version those squares are kept on this computer for 14 days. On the web version they are fetched as you look and are not saved by this app.
         </p>
         <p class="source-credit">
           Map © OpenStreetMap contributors — licensed under the Open Database License (ODbL 1.0, openstreetmap.org/copyright).
@@ -277,7 +280,7 @@
           <span class="source-licence">Free open data</span>
         </div>
         <p class="source-desc">
-          Aircraft broadcast public radio signals saying where they are, how high they are flying, and how fast they are moving. Volunteers across the country pick up those signals with small home aerials and share them openly on <strong>adsb.lol</strong>. To protect your privacy, this app asks for one big picture of the whole UK (at most once every 35 seconds) and then shows only the bit on your screen — so nobody knows which airport, town, or flight you zoomed in on. If you have your own little radio aerial at home, the app can read that directly without using the internet at all.
+          Aircraft broadcast public radio signals saying where they are, how high they are flying, and how fast they are moving. Volunteers pick those signals up and share them on <strong>adsb.lol</strong>. This app asks for one wide picture — a 250 nautical mile circle centred on northern England, so Shetland and the far southwest can sit outside it — then shows only the bit on your screen. The plane service does not see which airport you opened. On the web version that picture is refreshed about once a minute. On the computer-only version it is about every 35 seconds. If you have your own radio aerial at home, the computer-only version can read that directly.
         </p>
         <p class="source-credit">
           Aircraft data © adsb.lol contributors — licensed under the Open Database License (ODbL 1.0). Free daily fair-use limit applies; provided as-is and not for navigation. (If switched to adsb.fi instead, that service is for personal, non-commercial use only.)
@@ -314,15 +317,15 @@
 
   <div class="sheet-block">
     <p class="sheet-label">What stays private on your device</p>
-    <p class="sheet-hint">
-      No accounts, no logins, no adverts, and no tracking. Your device’s location (GPS) is switched off, so the app never knows where you are — type a place name whenever you want to jump somewhere. Because the app fetches whole-country snapshots and filters them on your own device, outside services never see which town, airport, station, bus, or flight you look at. Any places you search for are forgotten automatically after 3 days.
+    <p class="sheet-hint" id="sources-privacy-note">
+      No accounts, no adverts, and no tracking. GPS stays off, so the app never knows where you are — type a place name to jump somewhere. On the computer-only version, plane, bus, and train files are wide snapshots filtered on this computer, so those services do not see which town you opened. OpenStreetMap still sees the map squares on screen. Any places you search for are forgotten after 3 days.
     </p>
   </div>
 
   <div class="sheet-block">
     <p class="sheet-label">What goes out over the internet</p>
     <p class="sheet-hint" id="sources-network-note">
-      Only the squares of map you look at on screen, plus the whole-UK plane, England bus, and Britain train snapshots — and only while you actually have those buttons switched on.
+      Only the squares of map you look at on screen, plus the 250 nautical mile plane circle, the England bus file, and the Britain train snapshot — and only while you actually have those buttons switched on.
     </p>
   </div>
 

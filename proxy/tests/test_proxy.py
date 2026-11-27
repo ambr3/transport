@@ -243,6 +243,21 @@ class LocalServerHTTPTests(unittest.TestCase):
         self.assertEqual(ico_headers.get("Content-Type"), "image/png")
         self.assertTrue(ico_body.startswith(b"\x89PNG\r\n\x1a\n"))
 
+        fav_status, fav_headers, fav_body = self._get("/favicon.ico")
+        self.assertEqual(fav_status, 200)
+        self.assertEqual(fav_headers.get("Content-Type"), "image/x-icon")
+        self.assertTrue(fav_body.startswith(b"\x00\x00\x01\x00"))
+
+        # DNS-rebinding guard: non-loopback Host is rejected with 403
+        bad_req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/health",
+            headers={"Host": "evil.example"},
+        )
+        with self.assertRaises(urllib.error.HTTPError) as bad_ctx:
+            urllib.request.urlopen(bad_req, timeout=5)
+        self.assertEqual(bad_ctx.exception.code, 403)
+        bad_ctx.exception.close()
+
         self.server.api_limiter = ApiRateLimiter(2, 60.0)
         try:
             self.assertEqual(self._get("/api/search?q=a&modes=plane")[0], 200)
@@ -551,6 +566,23 @@ class LiveProviderParserTests(unittest.TestCase):
         self.assertEqual(len(r2["vehicles"]), 1)
         self.assertEqual(r1["sources"]["plane"]["name"], "Local readsb receiver (on-device)")
         self.assertEqual(calls, 1)
+
+        # Empty snapshot still respects TTL instead of hammering upstream
+        empty_calls = 0
+
+        def fake_empty(url: str, ua: str, timeout: float) -> dict:
+            nonlocal empty_calls
+            empty_calls += 1
+            return {"now": 1795469400.5, "aircraft": []}
+
+        empty_prov = ReadsbProvider(
+            url_template="http://127.0.0.1:8080/data/aircraft.json",
+            cache_ttl_seconds=35,
+            fetcher=fake_empty,
+        )
+        empty_prov.fetch_vehicles(["plane"], bbox=(53.0, -3.0, 54.0, -1.0), now=2000.0)
+        empty_prov.fetch_vehicles(["plane"], bbox=(53.0, -3.0, 54.0, -1.0), now=2010.0)
+        self.assertEqual(empty_calls, 1)
 
 
 if __name__ == "__main__":

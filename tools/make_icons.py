@@ -41,6 +41,24 @@ def render(svg: Path, size: int, dest: Path) -> None:
     )
 
 
+def render_ico(svg: Path, dest: Path) -> None:
+    subprocess.run(
+        [
+            "magick",
+            "-density",
+            "384",
+            "-background",
+            "#ffffff",
+            str(svg),
+            "-flatten",
+            "-define",
+            "icon:auto-resize=48,32,16",
+            str(dest),
+        ],
+        check=True,
+    )
+
+
 def main() -> int:
     if shutil.which("magick") is None:
         sys.stderr.write("magick is not on PATH. Install ImageMagick, then run this again.\n")
@@ -55,6 +73,8 @@ def main() -> int:
             return 1
 
     outputs = [
+        (ANY_SVG, 16, ICONS / "icon-16.png"),
+        (ANY_SVG, 32, ICONS / "icon-32.png"),
         (ANY_SVG, 192, ICONS / "icon-192.png"),
         (ANY_SVG, 512, ICONS / "icon-512.png"),
         (ANY_SVG, 180, ICONS / "apple-touch-icon.png"),
@@ -63,7 +83,11 @@ def main() -> int:
     ]
     for svg, size, dest in outputs:
         render(svg, size, dest)
-        print(dest.relative_to(ICONS.parent).as_posix())
+        print(dest.relative_to(HERE.parent).as_posix())
+
+    ico_dest = HERE.parent / "favicon.ico"
+    render_ico(ANY_SVG, ico_dest)
+    print(ico_dest.relative_to(HERE.parent).as_posix())
     return 0
 
 

@@ -4,7 +4,8 @@
  * Uses two stacked <canvas> elements (.map-tiles and .map-vehicles):
  *   - No inline style attributes (strict `style-src 'self'` CSP compliance)
  *   - Dark mode filters only the tile canvas via CSS while markers stay crisp
- *   - Fetches tiles exclusively from same-origin `./tiles/{z}/{x}/{y}.png`
+ *   - Local mode loads tiles from `./tiles/{z}/{x}/{y}.png`.
+ *   - Web mode loads tiles from OpenStreetMap when the map is unlocked.
  */
 (function (root) {
   "use strict";
@@ -18,6 +19,7 @@
     var tileCanvas = opts.tileCanvas;
     var vehicleCanvas = opts.vehicleCanvas;
     var onViewChange = typeof opts.onViewChange === "function" ? opts.onViewChange : function () {};
+    var onUserGesture = typeof opts.onUserGesture === "function" ? opts.onUserGesture : function () {};
     var onSelectVehicle = typeof opts.onSelectVehicle === "function" ? opts.onSelectVehicle : function () {};
     var onTileStatus = typeof opts.onTileStatus === "function" ? opts.onTileStatus : function () {};
     var tileUrlTemplate =
@@ -567,7 +569,7 @@
 
     function renderSingleVehicle(v, isSelected, isHovered, showTag, x, y) {
       if (x < -48 || x > width + 48 || y < -48 || y > height + 48) return;
-      var movingPlane = v.type === "plane" && !isGroundPlane(v) && v.speed !== 0;
+      var movingPlane = v.type === "plane" && !isGroundPlane(v) && typeof v.speed === "number" && v.speed > 0;
 
       if (v.type === "plane") {
         drawPlaneMarker(vehCtx, x, y, v.heading, isSelected, isHovered, movingPlane);
@@ -668,6 +670,7 @@
       activePointers.set(ev.pointerId, pt);
 
       if (activePointers.size === 2 && pinchStart) {
+        onUserGesture();
         var pts = Array.from(activePointers.values());
         var dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
         var midX = (pts[0].x + pts[1].x) / 2;
@@ -685,6 +688,7 @@
         if (!didDrag && Math.hypot(dx, dy) >= DRAG_THRESHOLD_PX) {
           didDrag = true;
           stage.classList.add("is-dragging");
+          onUserGesture();
         }
         if (didDrag) {
           var nextCenter = Geo.worldToLatLon(
@@ -715,6 +719,7 @@
 
     function onWheel(ev) {
       ev.preventDefault();
+      onUserGesture();
       var pt = canvasPoint(ev);
       var step = ev.deltaY < 0 ? 0.6 : -0.6;
       view = Geo.zoomAroundPoint(view, width, height, view.zoom + step, pt.x, pt.y);
@@ -726,6 +731,7 @@
       var pt = canvasPoint(ev);
       var hit = Geo.hitScreenItem(screenItems(), pt.x, pt.y);
       if (hit) return;
+      onUserGesture();
       view = Geo.zoomAroundPoint(view, width, height, Math.min(Geo.MAX_ZOOM, Math.floor(view.zoom) + 1), pt.x, pt.y);
       scheduleDraw();
       notifyViewChanged(true);
@@ -755,6 +761,7 @@
     }
 
     function panBy(dx, dy) {
+      onUserGesture();
       var center = Geo.latLonToWorld(view.lat, view.lon, view.zoom);
       var next = Geo.worldToLatLon(center.x + dx, center.y + dy, view.zoom);
       view = { lat: next.lat, lon: next.lon, zoom: view.zoom };
@@ -763,23 +770,27 @@
     }
 
     function zoomBy(delta) {
+      onUserGesture();
       var nextZ = Geo.clampZoom(Math.round(view.zoom + delta));
       view = Geo.zoomAroundPoint(view, width, height, nextZ, width / 2, height / 2);
       scheduleDraw();
       notifyViewChanged(true);
     }
 
-    function flyTo(lat, lon, zoom) {
-      view = {
+    function flyTo(lat, lon, zoom, silent) {
+      var next = {
         lat: Geo.clampLat(lat),
         lon: Geo.wrapLon(lon),
         zoom: typeof zoom === "number" ? Geo.clampZoom(zoom) : view.zoom
       };
+      var same = next.lat === view.lat && next.lon === view.lon && next.zoom === view.zoom;
+      view = next;
       scheduleDraw();
-      notifyViewChanged(true);
+      if (!silent && !same) notifyViewChanged(true);
     }
 
     function resetUK() {
+      onUserGesture();
       flyTo(Geo.UK_VIEW.lat, Geo.UK_VIEW.lon, Geo.UK_VIEW.zoom);
     }
 

@@ -61,6 +61,7 @@ ALLOWED_STATIC_ROOT_FILES = {
     "manifest.json",
     "sw.js",
     "LICENSE.txt",
+    "favicon.ico",
 }
 ALLOWED_STATIC_DIRS = {"static"}
 
@@ -283,7 +284,33 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         self._dispatch(head_only=False)
 
+    def _reject_untrusted_client(self, *, head_only: bool) -> bool:
+        """Refuse DNS-rebinding: Host and Origin must be this machine."""
+        raw_host = (self.headers.get("Host") or "").strip()
+        if raw_host.startswith("["):
+            end = raw_host.find("]")
+            hostname = raw_host[1:end].lower() if end > 1 else ""
+        else:
+            hostname = raw_host.split(":", 1)[0].lower()
+        if hostname not in ALLOWED_HOSTS:
+            self._send_json(HTTPStatus.FORBIDDEN, {"error": "Host not allowed"}, head_only=head_only)
+            return True
+        origin = (self.headers.get("Origin") or "").strip()
+        if origin:
+            parts = urllib.parse.urlsplit(origin)
+            origin_host = (parts.hostname or "").lower()
+            if parts.scheme != "http" or origin_host not in ALLOWED_HOSTS:
+                self._send_json(
+                    HTTPStatus.FORBIDDEN,
+                    {"error": "Origin not allowed"},
+                    head_only=head_only,
+                )
+                return True
+        return False
+
     def _dispatch(self, *, head_only: bool) -> None:
+        if self._reject_untrusted_client(head_only=head_only):
+            return
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path
 
@@ -361,6 +388,9 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
         params = urllib.parse.parse_qs(query, keep_blank_values=False)
         q = params.get("q", [""])[0].strip().lower()
         modes = parse_modes(params.get("modes", [""])[0])
+        if len(q) > 120:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Query too long"}, head_only=head_only)
+            return
         if not q or not modes:
             self._send_json(
                 HTTPStatus.OK,

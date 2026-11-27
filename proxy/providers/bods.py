@@ -182,9 +182,12 @@ def parse_siri_vm_zip(
 ) -> list[dict[str, Any]]:
     """Extract the SIRI-VM XML from a BODS bulk ZIP and parse active buses."""
     with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        xml_names = [n for n in zf.namelist() if n.lower().endswith(".xml")]
+        xml_names = [n for n in zf.namelist() if n.lower().endswith(".xml") and ".." not in n and not n.startswith("/")]
         if not xml_names:
             raise ValueError("BODS archive contained no XML file")
+        info = zf.getinfo(xml_names[0])
+        if info.file_size > 80 * 1024 * 1024:
+            raise ValueError("BODS XML member is too large")
         with zf.open(xml_names[0]) as xml_stream:
             return parse_siri_vm_xml(xml_stream, now=now, max_age_seconds=max_age_seconds)
 
@@ -234,11 +237,11 @@ class BodsProvider(VehicleProvider):
         self._cached_iso: str | None = None
 
     def _refresh_if_needed(self, ts: float) -> tuple[list[dict[str, Any]], str | None, str | None, bool]:
-        if self._cached_vehicles and (ts - self._cached_at) < self.cache_ttl_seconds:
+        if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
             return (self._cached_vehicles, self._cached_iso, None, False)
 
         with self._lock:
-            if self._cached_vehicles and (ts - self._cached_at) < self.cache_ttl_seconds:
+            if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
                 return (self._cached_vehicles, self._cached_iso, None, False)
 
             try:
@@ -255,7 +258,7 @@ class BodsProvider(VehicleProvider):
                 return (parsed, iso, None, False)
             except Exception as exc:
                 # If a recent snapshot exists (<5 min old), return it marked stale rather than empty.
-                if self._cached_vehicles and (ts - self._cached_at) < 300.0:
+                if self._cached_iso is not None and (ts - self._cached_at) < 300.0:
                     return (self._cached_vehicles, self._cached_iso, f"Using cached snapshot: {exc}", True)
                 return ([], None, str(exc), False)
 

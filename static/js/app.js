@@ -298,7 +298,7 @@
         renderVehicleCard(updated);
         if (state.followSelected) {
           var view = map.getView();
-          map.flyTo(updated.lat, updated.lon, view.zoom);
+          map.flyTo(updated.lat, updated.lon, view.zoom, true);
         }
       } else {
         selectVehicle(null);
@@ -311,7 +311,7 @@
   function fetchWorkerFeed(mode, path, parser, sourceName, ttlMs, forceRefresh, signal) {
     var slot = remoteCache[mode];
     var now = Date.now();
-    if (!forceRefresh && slot.ts && (now - slot.ts) < ttlMs && slot.vehicles.length) {
+    if (!forceRefresh && slot.ts && (now - slot.ts) < ttlMs) {
       return Promise.resolve({
         mode: mode,
         vehicles: slot.vehicles,
@@ -456,6 +456,20 @@
       return { mode: "bus", vehicles: parsed, fetchedAt: iso, source: sourceInfo };
     }).catch(function (err) {
       if (err && err.name === "AbortError") throw err;
+      if (slot.ts && slot.bboxKey === key && (Date.now() - slot.ts) < 300000) {
+        return {
+          mode: "bus",
+          vehicles: slot.vehicles,
+          fetchedAt: slot.fetchedAt,
+          source: {
+            name: sourceName,
+            live: true,
+            standIn: false,
+            stale: true,
+            error: err && err.message ? err.message : "Bus feed unavailable"
+          }
+        };
+      }
       return {
         mode: "bus",
         vehicles: [],
@@ -823,7 +837,9 @@
           kind: "search_uk",
           id: "action-search-uk",
           label: "Search across UK for \"" + q + "\"",
-          meta: "Checks active modes (" + activeModes.join(", ") + ") outside current map area",
+          meta: IS_REMOTE
+            ? "Planes and trains use the loaded UK snapshot. Buses only match the area already on the map."
+            : "Checks active modes (" + activeModes.join(", ") + ") outside current map area",
           query: q
         });
       }
@@ -1224,6 +1240,7 @@
     var busDesc = $("source-bus-desc");
     var busCredit = $("source-bus-credit");
     var netNote = $("sources-network-note");
+    var privacyNote = $("sources-privacy-note");
     if (busTitle) busTitle.textContent = "Buses (UK) — bustimes.org";
     if (busDesc) {
       busDesc.textContent =
@@ -1235,7 +1252,11 @@
     }
     if (netNote) {
       netNote.textContent =
-        "Only after you unlock with the shared passphrase: OpenStreetMap tiles (sending this site's origin as Referer per OSM's tile policy), whole-UK plane and GB train snapshots through your private Cloudflare Worker, and (when Bus is on and zoomed in) visible-area bus lookups from bustimes.org.";
+        "Only after the passphrase is accepted: OpenStreetMap squares for the area on screen (OpenStreetMap sees your internet address and that the page is ambr3.github.io), a 250 nautical mile plane circle and a Great Britain train snapshot through the Cloudflare helper, and — when Bus is on and you are zoomed in — the visible bus area to bustimes.org.";
+    }
+    if (privacyNote) {
+      privacyNote.textContent =
+        "No accounts, no adverts, and no tracking. GPS stays off. Planes and trains are wide snapshots, so those services do not see which town you opened. OpenStreetMap does see the map squares on screen. On this web version, bustimes.org also sees the bus area once you zoom in. Recent searches stay on this device and are forgotten after 3 days. The passphrase is saved in this browser until you tap Lock.";
     }
   }
 
@@ -1243,20 +1264,35 @@
 
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("./sw.js").catch(function () {
+    var register = function () {
+      navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(function () {
         /* SW registration is best-effort for local dev. */
       });
-    });
+    };
+    if (document.readyState === "complete") {
+      register();
+    } else {
+      window.addEventListener("load", register, { once: true });
+    }
   }
 
   function boot() {
+    try {
+      if (window.top !== window.self) {
+        document.body.replaceChildren();
+        var blocked = document.createElement("p");
+        blocked.textContent = "Seclusa Transport does not run inside another page.";
+        document.body.appendChild(blocked);
+        return;
+      }
+    } catch (err) {
+      return;
+    }
     window.Theme.apply(window.Theme.current());
     if (window.Theme.paintModeChrome) window.Theme.paintModeChrome();
     loadRecents();
 
     var savedPass = IS_REMOTE ? window.Store.getPassphrase() : "";
-    var startUnlocked = !IS_REMOTE || (!!WORKER_URL && !!savedPass);
     if (IS_REMOTE) {
       applyRemoteSourcesCopy();
     }
@@ -1268,11 +1304,16 @@
       initialView: window.Geo.UK_VIEW,
       tileUrlTemplate: IS_REMOTE ? (CFG.remoteTileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png") : "./tiles/{z}/{x}/{y}.png",
       tileReferrerPolicy: IS_REMOTE ? "strict-origin-when-cross-origin" : "",
-      tilesEnabled: startUnlocked,
+      tilesEnabled: !IS_REMOTE,
       onViewChange: function () {
         if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
           fetchVehicles(false);
         }
+      },
+      onUserGesture: function () {
+        if (!state.followSelected) return;
+        state.followSelected = false;
+        if (state.selectedId) renderVehicleCard(findSelectedVehicle());
       },
       onSelectVehicle: function (v) {
         selectVehicle(v);
@@ -1490,25 +1531,42 @@
     });
 
     if (IS_REMOTE) {
-      if (startUnlocked) {
-        unlockApp(savedPass);
-        // Silently re-check saved passphrase against Worker when online so
-        // rotating ACCESS_PASSPHRASE revokes old devices even before Plane/Train is tapped.
-        if (!state.offline && WORKER_URL) {
-          window.fetch(WORKER_URL + "/api/auth", {
-            method: "GET",
-            cache: "no-store",
-            credentials: "omit",
-            referrerPolicy: "no-referrer",
-            headers: { "X-Access-Key": savedPass }
+      applyRemoteSourcesCopy();
+      if (WORKER_URL && savedPass && !state.offline) {
+        showGate("");
+        setGateError("Checking the saved passphrase…");
+        var gateInput = $("gate-input");
+        var gateBtn = $("btn-gate-unlock");
+        if (gateInput) gateInput.disabled = true;
+        if (gateBtn) gateBtn.disabled = true;
+        window.fetch(WORKER_URL + "/api/auth", {
+          method: "GET",
+          cache: "no-store",
+          credentials: "omit",
+          referrerPolicy: "no-referrer",
+          headers: { "X-Access-Key": savedPass }
+        })
+          .then(function (resp) {
+            if (resp.status === 200) {
+              unlockApp(savedPass);
+              return;
+            }
+            window.Store.clearPassphrase();
+            if (gateInput) gateInput.disabled = false;
+            if (gateBtn) gateBtn.disabled = false;
+            if (resp.status === 401) {
+              showGate("Passphrase expired or changed — enter it again.");
+              return;
+            }
+            showGate("Could not check the passphrase (HTTP " + resp.status + ").");
           })
-            .then(function (resp) {
-              if (resp.status === 401 && !state.locked) {
-                lockApp("Passphrase expired or changed — enter it again.");
-              }
-            })
-            .catch(function () { /* Ignore transient network errors while offline/flaky. */ });
-        }
+          .catch(function () {
+            if (gateInput) gateInput.disabled = false;
+            if (gateBtn) gateBtn.disabled = false;
+            showGate("Could not reach the Cloudflare Worker. The map stays locked until the passphrase is checked.");
+          });
+      } else if (savedPass && state.offline) {
+        showGate("You are offline. The map stays locked until the saved passphrase can be checked.");
       } else {
         showGate("");
       }

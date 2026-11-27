@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.2.0";
+const VERSION = "0.2.1";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -18,6 +18,7 @@ const PRECACHE = [
   "./offline.html",
   "./manifest.json",
   "./LICENSE.txt",
+  "./favicon.ico",
   "./static/css/seclusa-base.css",
   "./static/css/app.css",
   "./static/js/theme-boot.js",
@@ -30,6 +31,8 @@ const PRECACHE = [
   "./static/js/map.js",
   "./static/js/app.js",
   "./static/icons/icon.svg",
+  "./static/icons/icon-16.png",
+  "./static/icons/icon-32.png",
   "./static/icons/icon-192.png",
   "./static/icons/icon-512.png",
   "./static/icons/icon-maskable-192.png",
@@ -38,7 +41,7 @@ const PRECACHE = [
 ];
 
 function cacheable(url) {
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/tiles/")) {
+  if (url.pathname.includes("/api/") || url.pathname.includes("/tiles/")) {
     return false;
   }
   return url.search === "" || /^\?v=[0-9][\d.]*$/.test(url.search);
@@ -48,6 +51,15 @@ async function cachedShell(request) {
   const cache = await caches.open(CACHE);
   const hit = await cache.match(request);
   if (hit) return hit;
+  try {
+    const reqUrl = new URL(request.url);
+    if (reqUrl.pathname.endsWith("/") || reqUrl.pathname.endsWith("/index.html")) {
+      const shell = (await cache.match("./")) || (await cache.match("./index.html"));
+      if (shell) return shell;
+    }
+  } catch {
+    /* Fall through to offline page. */
+  }
   const offline = await cache.match("./offline.html");
   if (offline) return offline;
   return cache.match("./");
@@ -56,11 +68,17 @@ async function cachedShell(request) {
 const REQUIRED = [
   "./index.html",
   "./offline.html",
-  "./static/js/config.js",
-  "./static/js/feeds.js",
-  "./static/js/app.js",
-  "./static/js/map.js",
+  "./static/css/seclusa-base.css",
   "./static/css/app.css",
+  "./static/js/theme-boot.js",
+  "./static/js/theme.js",
+  "./static/js/store.js",
+  "./static/js/config.js",
+  "./static/js/geo.js",
+  "./static/js/feeds.js",
+  "./static/js/search.js",
+  "./static/js/map.js",
+  "./static/js/app.js",
 ];
 
 self.addEventListener("install", (event) => {
@@ -104,7 +122,7 @@ self.addEventListener("fetch", (event) => {
 
   // Never intercept /api/ or /tiles/ with shell caching: API data must not be
   // replayed stale as live, and tiles are cached on disk by proxy/server.py.
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/tiles/")) {
+  if (url.pathname.includes("/api/") || url.pathname.includes("/tiles/")) {
     return;
   }
 

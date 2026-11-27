@@ -2,3 +2,7 @@
 config.local.json
 __pycache__/
 *.pyc
+.env
+.env.*
+!.env.example
+!.env.sample
