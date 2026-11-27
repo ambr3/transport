@@ -19,6 +19,7 @@
     var tileCanvas = opts.tileCanvas;
     var vehicleCanvas = opts.vehicleCanvas;
     var onViewChange = typeof opts.onViewChange === "function" ? opts.onViewChange : function () {};
+    var onViewRemember = typeof opts.onViewRemember === "function" ? opts.onViewRemember : function () {};
     var onUserGesture = typeof opts.onUserGesture === "function" ? opts.onUserGesture : function () {};
     var onSelectVehicle = typeof opts.onSelectVehicle === "function" ? opts.onSelectVehicle : function () {};
     var onTileStatus = typeof opts.onTileStatus === "function" ? opts.onTileStatus : function () {};
@@ -112,15 +113,17 @@
     }
 
     function notifyViewChanged(immediate) {
+      var emit = function () {
+        onViewRemember(getView());
+        onViewChange(getView(), getBbox());
+      };
       if (immediate) {
         root.clearTimeout(moveTimer);
-        onViewChange(getView(), getBbox());
+        emit();
         return;
       }
       root.clearTimeout(moveTimer);
-      moveTimer = root.setTimeout(function () {
-        onViewChange(getView(), getBbox());
-      }, 240);
+      moveTimer = root.setTimeout(emit, 240);
     }
 
     function resize() {
@@ -786,7 +789,12 @@
       var same = next.lat === view.lat && next.lon === view.lon && next.zoom === view.zoom;
       view = next;
       scheduleDraw();
-      if (!silent && !same) notifyViewChanged(true);
+      if (same) return;
+      if (silent) {
+        onViewRemember(getView());
+        return;
+      }
+      notifyViewChanged(true);
     }
 
     function resetUK() {

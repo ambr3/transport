@@ -68,6 +68,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
       "seclusa.transport.data": "{}",
       "seclusa.transport.recents": "[]",
       "seclusa.transport.passphrase": "family-secret",
+      "seclusa.transport.view": "{\"lat\":51.5,\"lon\":-0.12,\"zoom\":11}",
       "seclusa.settings": "{}",
       "somebody.elses.key": "keep me",
     },
@@ -83,8 +84,29 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
   assert.equal(storage.getItem("seclusa.transport.data"), null);
   assert.equal(storage.getItem("seclusa.transport.recents"), null);
   assert.equal(storage.getItem("seclusa.transport.passphrase"), null);
+  assert.equal(storage.getItem("seclusa.transport.view"), null);
   assert.equal(storage.getItem("seclusa.settings"), null);
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
+});
+
+test("map view is remembered and junk is ignored", () => {
+  const storage = {
+    _v: {},
+    getItem(k) { return k in this._v ? this._v[k] : null; },
+    setItem(k, v) { this._v[k] = String(v); },
+    removeItem(k) { delete this._v[k]; },
+  };
+  const { Store } = load("store.js", { localStorage: storage });
+  assert.equal(Store.getMapView(), null);
+  assert.deepEqual(Store.setMapView({ lat: 51.50741, lon: -0.127812, zoom: 11.2 }), {
+    lat: 51.50741,
+    lon: -0.12781,
+    zoom: 11.2,
+  });
+  assert.deepEqual(Store.getMapView(), { lat: 51.50741, lon: -0.12781, zoom: 11.2 });
+  storage.setItem("seclusa.transport.view", "{\"lat\":99,\"lon\":0,\"zoom\":6}");
+  assert.equal(Store.getMapView(), null);
+  assert.equal(Store.setMapView({ lat: 10, lon: 10, zoom: 2 }), null);
 });
 
 /* --------------------------------------------------------- config & feeds */

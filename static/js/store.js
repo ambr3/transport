@@ -12,6 +12,7 @@
   var KEY_DATA = "seclusa.transport.data";
   var KEY_RECENTS = "seclusa.transport.recents";
   var KEY_PASSPHRASE = "seclusa.transport.passphrase";
+  var KEY_VIEW = "seclusa.transport.view";
   var KEY_SETTINGS = "seclusa.settings";
   var KEY_THEME = "ssc.pref_key_night_mode";
 
@@ -215,11 +216,42 @@
     removeRaw(KEY_PASSPHRASE);
   }
 
+  function readMapView() {
+    var stored = readJSON(KEY_VIEW, null);
+    if (!stored || typeof stored !== "object") return null;
+    var lat = Number(stored.lat);
+    var lon = Number(stored.lon);
+    var zoom = Number(stored.zoom);
+    if (!Number.isFinite(lat) || lat < -85.05112878 || lat > 85.05112878) return null;
+    if (!Number.isFinite(lon) || lon < -180 || lon > 180) return null;
+    if (!Number.isFinite(zoom) || zoom < 4 || zoom > 18) return null;
+    return { lat: lat, lon: lon, zoom: zoom };
+  }
+
+  function writeMapView(view) {
+    if (!view || typeof view !== "object") return null;
+    var lat = Number(view.lat);
+    var lon = Number(view.lon);
+    var zoom = Number(view.zoom);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || !Number.isFinite(zoom)) return null;
+    var next = {
+      lat: Math.round(lat * 1e5) / 1e5,
+      lon: Math.round(lon * 1e5) / 1e5,
+      zoom: Math.round(zoom * 100) / 100
+    };
+    if (next.lat < -85.05112878 || next.lat > 85.05112878) return null;
+    if (next.lon < -180 || next.lon > 180) return null;
+    if (next.zoom < 4 || next.zoom > 18) return null;
+    writeJSON(KEY_VIEW, next);
+    return next;
+  }
+
   /** Removes everything this app owns, and nothing else. */
   function clearAll() {
     removeRaw(KEY_DATA);
     removeRaw(KEY_RECENTS);
     removeRaw(KEY_PASSPHRASE);
+    removeRaw(KEY_VIEW);
     removeRaw(KEY_SETTINGS);
     removeRaw(KEY_THEME);
   }
@@ -233,6 +265,8 @@
     getPassphrase: getPassphrase,
     setPassphrase: setPassphrase,
     clearPassphrase: clearPassphrase,
+    getMapView: readMapView,
+    setMapView: writeMapView,
     getSettings: getSettings,
     setSettings: setSettings,
     getTheme: getTheme,

@@ -1301,7 +1301,7 @@
       stage: $("map-stage"),
       tileCanvas: $("map-tiles"),
       vehicleCanvas: $("map-vehicles"),
-      initialView: window.Geo.UK_VIEW,
+      initialView: (window.Store.getMapView && window.Store.getMapView()) || window.Geo.UK_VIEW,
       tileUrlTemplate: IS_REMOTE ? (CFG.remoteTileUrl || "https://tile.openstreetmap.org/{z}/{x}/{y}.png") : "./tiles/{z}/{x}/{y}.png",
       tileReferrerPolicy: IS_REMOTE ? "strict-origin-when-cross-origin" : "",
       tilesEnabled: !IS_REMOTE,
@@ -1309,6 +1309,9 @@
         if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
           fetchVehicles(false);
         }
+      },
+      onViewRemember: function (view) {
+        if (window.Store.setMapView) window.Store.setMapView(view);
       },
       onUserGesture: function () {
         if (!state.followSelected) return;

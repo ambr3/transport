@@ -13,6 +13,7 @@
 name = "seclusa-transport-proxy"
 main = "worker.js"
 compatibility_date = "2026-11-01"
+preview_urls = false
 
 [vars]
 # Replace with your exact GitHub Pages origin (no trailing slash, comma-separated if more than one).
