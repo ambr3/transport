@@ -1,52 +1,100 @@
-# Public Transport PWA (Draft)
+# Seclusa Transport
 
-Local-only, privacy-focused UK transport map PWA (planes, buses, and trains) built with plain HTML, CSS, JavaScript, and a Python standard-library proxy bound strictly to `127.0.0.1`.
+A live map of UK planes, buses, and trains that you can add to your phone or computer like a normal app.
 
-See `PLAN.md` for architecture, privacy boundaries, and provider roadmap.
+No sign-up, no adverts, no tracking, and it never asks for your GPS location.
 
-## Run locally
+---
 
-```bash
-python3 proxy/server.py --port 8765
-```
+## How it works (in plain English)
 
-Then open `http://127.0.0.1:8765/` in a browser on this machine (use another port such as `--port 8785` if `8765` is busy).
+1. Open the map, search for a UK town, station, or airport, and tap **Plane**, **Bus**, **Train**, or **All**.
+2. Every transport button starts **switched off** when you open the app, so nothing is looked up until you tap one.
+3. Because the web version is made for friends and family, it asks for a **shared password** first. Type it once on your phone and the app remembers it until you tap **Lock** or clear your saved data.
 
-Options:
-- `--port 8765` — port on `127.0.0.1` (non-loopback hosts are refused)
-- `--demo` — use local UK stand-in vehicles for all modes instead of live feeds
-- `--offline-tiles` — serve only cached tiles from `.cache/tiles` without fetching from OpenStreetMap
-- `--tile-url "https://..."` — custom XYZ PNG tile server template (recommended if self-hosting for multiple users, per OpenStreetMap Tile Usage Policy)
-- `--plane-url "https://..."` — custom `readsb` / ADSBx-v2 JSON URL (defaults to `adsb.lol`; easily swapped to `https://opendata.adsb.fi/api/v3/lat/{lat}/lon/{lon}/dist/{dist}` or a local USB SDR receiver like `http://127.0.0.1:8080/data/aircraft.json`)
+**What happens behind the scenes:**
+- **The map** loads straight from OpenStreetMap — only the squares you are looking at right now.
+- **Planes and trains** pass through a tiny helper running on Cloudflare. First, that helper checks your password. If it matches, it grabs one big picture of the whole UK and sends it to your phone, and your phone shows only the patch on your screen. The helper also remembers that UK picture for 30 to 60 seconds, so if five family members look at the same time, the free data services only get asked once.
+- **Buses** (on the web version) load straight from `bustimes.org` once you zoom into a town or city.
+- **Computer-only mode (no Cloudflare at all):** If you run the included local helper on your own computer instead of using the web link, your computer talks straight to the free public services itself — no password, no Cloudflare, and no `bustimes.org`.
 
-## Active data sources, licences & GPL notes
+---
 
-App source code (**GPL-3.0**, see [LICENSE.txt](LICENSE.txt)) and live runtime data are separate: none of these feeds are bundled into the app repository, and each user's local `127.0.0.1` proxy fetches them directly only when that mode is toggled on.
+## Why I made an exception here
 
-- **Map tiles — OpenStreetMap (`ODbL 1.0`):** Only tiles actively viewed on screen are fetched from `tile.openstreetmap.org` and cached locally in `.cache/tiles/` for 14 days (no bulk downloading or offline prefetching, per the OSMF Tile Usage Policy). Override with `--tile-url` if self-hosting for multiple users. Attribution: *Map © OpenStreetMap contributors (`openstreetmap.org/copyright`)*.
-- **Planes (UK) — `adsb.lol` (`ODbL 1.0`, default) or local `readsb`:** Generic `readsb` / ADSBx-v2 adapter. Fetches one fixed UK-wide 250 NM circle (`54.0°N, 2.2°W`), cached for 35 s, and filters locally on this device. Free keyless tier on `adsb.lol` is 500 requests/day per IP with automatic HTTP `429` backoff. Swappable via `--plane-url` to a local USB SDR `readsb`/`tar1090` receiver (zero internet traffic) or `adsb.fi` (*note: `adsb.fi` is personal, non-commercial use only*).
-- **Buses (England) — DfT Bus Open Data Service (`OGL v3.0`):** Downloads the national SIRI-VM ZIP snapshot (`data.bus-data.dft.gov.uk/avl/download/bulk_archive`), cached for 35 s, drops reports older than 15 min, and filters locally. Attribution: *Contains public sector information licensed under the Open Government Licence v3.0. Source: Department for Transport (`data.bus-data.dft.gov.uk`).*
-- **Trains (Great Britain) — `railinfo.uk` (Network Rail & National Rail Darwin):** Downloads the whole-GB estimated-positions snapshot (`api.railinfo.uk/map/trains`, free fair-use community API at 240 req/min/IP, no formal standalone licence file or SLA), cached for 30 s, and filters locally. Positions are timing-point estimates, not GPS. Upstream attributions: *Powered by National Rail Enquiries. Data source: Rail Delivery Group. Contains public sector information licensed under the Open Government Licence v3.0.*
+Normally, I build every Seclusa app to be as simple and private as possible: plain files sitting on your device with no passwords and no servers in the middle. Apps like Notes and Calendar work completely offline, and Weather talks straight to one free weather service.
 
-All transport modes start **off** on launch so no transport feed is fetched until you toggle `Bus`, `Train`, `Plane`, or `All`.
+I had to make an exception for Transport for two reasons:
 
-## Deploy on GitHub Pages + Cloudflare Worker (friends & family)
+1. **Web browsers block direct lookups.** The free UK plane and train services do not let a normal web page talk to them directly from a phone browser. Without a small helper sitting in between, planes and trains simply will not load on a phone.
+2. **Free daily limits.** The live feeds are provided free by volunteers and public bodies and have fair-use limits each day. Putting a shared password on the helper stops strangers and automated bots from burning through those free limits.
 
-GitHub Pages cannot run `proxy/server.py`, and browsers block direct calls to `adsb.lol`, `railinfo.uk`, and the DfT bus ZIP via CORS. To share this PWA as a phone link with friends and family while protecting upstream API limits, deploy the tiny passphrase-gated Worker in `worker/`:
+---
 
-1. **Create the Cloudflare Worker** from `worker/worker.js` (either paste `worker/worker.js` in the Cloudflare Dashboard or run `npx wrangler deploy` inside `worker/`).
-2. **Set Worker variables and secrets** (in Cloudflare Dashboard → *Settings → Variables and Secrets*, or via `wrangler secret put`):
-   - `ACCESS_PASSPHRASE` *(secret, required)* — shared friends-and-family passphrase; checked server-side before any upstream call or cache read.
-   - `ALLOWED_ORIGINS` *(var, required)* — your exact GitHub Pages origin, e.g. `https://<username>.github.io` (no trailing slash).
-   - `ADSB_API_KEY` *(secret, optional, recommended)* — free key from `https://www.adsb.lol/mmb` (500/day anonymous or 1,000/day adhoc) so your quota is independent of shared Cloudflare IPs.
-   - `PLANE_CACHE_TTL_SEC` *(optional, default `60`)* and `TRAIN_CACHE_TTL_SEC` *(optional, default `30`)*.
-3. **Point the PWA at your Worker:** set `workerUrl` in `static/js/config.js` to your Worker URL (e.g. `https://seclusa-transport-proxy.<subdomain>.workers.dev`). Never put the passphrase or any API key in `static/js/config.js`.
-4. *(Optional hardening)* Replace `https://*.workers.dev` in `index.html`’s `Content-Security-Policy` with your exact Worker origin.
-5. **Upload to GitHub Pages** (repo root). On `127.0.0.1` the app continues using `proxy/server.py`; on GitHub Pages it shows the passphrase lock screen first, then loads OpenStreetMap tiles directly (`strict-origin-when-cross-origin` Referer per OSM policy), UK planes and GB trains through your Worker, and UK buses from `bustimes.org` when zoomed in.
+## Privacy and security — the good parts
 
-## Run tests
+- **No accounts, no adverts, no trackers.** Nothing follows you around, and nothing is sold or shared for advertising.
+- **No GPS location.** The app never asks where you are. You type a town, station, or airport name instead, and the built-in UK place list lives inside the app itself so your place searches do not leave your device.
+- **Nothing loads until you unlock and tap.** On the web version, neither the map nor any live transport loads until the right password is entered. Even after unlocking, Plane, Bus, and Train all start off.
+- **The password is never in the public code.** It lives privately inside Cloudflare and is checked there before any live plane or train lookup happens. Changing the password in Cloudflare automatically locks existing phones the next time they open or refresh.
+- **Whole-UK lookups for planes and trains.** Because the app fetches one whole-UK picture and picks out your screen area on your own device, the plane and train services never see which airport, flight, station, or town you zoomed into.
+- **Short memory on your device.** Recent searches stay on your device only and delete themselves after 3 days. Tapping **Lock** or **Clear all saved data** wipes everything the app saved straight away.
+- **Respectful of free public services.** Short-term remembering on the helper and on your phone means sliding the map around does not keep hitting the plane and train services over and over.
 
-```bash
-node --test test/*.test.mjs
-python3 -m unittest discover -s proxy/tests -v
-```
+---
+
+## Privacy and security — the downsides (honest trade-offs)
+
+- **Live transport needs the internet.** Unlike offline Seclusa apps such as Notes or Calendar, live vehicle positions come from outside services, so requests have to leave your device whenever you turn a mode on.
+- **Cloudflare sits in the middle on the web version.** Because the plane and train helper runs on Cloudflare, Cloudflare can see your internet address and when you check planes or trains (in the same way GitHub sees visits to the web page).
+- **Buses on the web version share the area you look at.** To keep mobile data light without paying for a full server, the web version asks `bustimes.org` only for the patch of map you are zoomed into. That means `bustimes.org` (and Cloudflare in front of it) sees your internet address and roughly which town or area you are checking for buses.
+- **OpenStreetMap sees which map squares you view.** Map squares are fetched straight from OpenStreetMap, so OpenStreetMap sees your internet address, which part of the map is on your screen, and that the page came from `ambr3.github.io` (OpenStreetMap requires web pages to share their site address — it never sees what you type into search).
+- **Train dots are estimates, not live GPS.** Passenger trains in Britain do not share live GPS publicly. Each train marker is an estimate between the last station or signal passed and the next one. Always check station boards before travelling, and never use this app for navigation.
+- **Want the strictest privacy?** Run the computer-only version below. That skips Cloudflare and `bustimes.org` completely, downloads whole-country files straight to your own computer, and keeps your map squares saved on your own hard drive.
+
+---
+
+## Using the app
+
+### Web version (friends & family)
+1. Open [https://ambr3.github.io/transport/](https://ambr3.github.io/transport/).
+2. Enter the shared password and tap **Unlock**.
+3. To add it to your phone’s home screen so it opens like a normal app, open your browser’s menu and choose **Add to Home Screen**.
+
+### Run your own private copy on a computer (no password, no Cloudflare)
+1. Download this project folder onto your computer.
+2. Open a terminal inside the folder and run:
+   ```bash
+   python3 proxy/server.py
+   ```
+3. Open `http://127.0.0.1:8765/` in your browser. It only listens on your own computer — nothing else on your Wi-Fi or the internet can reach it.
+
+### Set up your own friends-and-family web copy
+1. Copy the contents of `worker/worker.js` into a free Cloudflare Worker.
+2. In Cloudflare’s Worker settings (**Variables and Secrets**), add two entries:
+   - `ACCESS_PASSPHRASE` — the shared password you want to give friends and family.
+   - `ALLOWED_ORIGINS` — your GitHub Pages site address (for example `https://yourname.github.io`, with nothing after `.io`).
+   - *(Optional)* If Planes ever hits a daily limit because of shared Cloudflare addresses, add a free key from [adsb.lol/mmb](https://www.adsb.lol/mmb) as `ADSB_API_KEY`.
+3. Put your Cloudflare Worker web address into `static/js/config.js` (and tighten the matching line in `index.html`). Never put your password or any key in those files.
+4. Upload the folder to GitHub and switch on **Settings → Pages** (`main` branch, root folder).
+
+---
+
+## Where the live data comes from
+
+None of the live map or vehicle feeds are bundled into this app — they are fetched live from the free services below:
+
+- **Maps — OpenStreetMap:** Map © OpenStreetMap contributors ([openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)), Open Database Licence 1.0.
+- **Planes (UK) — adsb.lol:** Public radio signals shared by volunteer receivers. Aircraft data © adsb.lol contributors, Open Database Licence 1.0. Provided as-is and not for navigation.
+- **Buses (UK) — bustimes.org / UK Bus Open Data Service:** Web version loads live UK bus positions via `bustimes.org`; computer-only version loads England’s live bus file directly from the Department for Transport (`data.bus-data.dft.gov.uk`). Contains public sector information licensed under the Open Government Licence v3.0. Independent app — not run by the government, bustimes.org, or any bus company.
+- **Trains (Great Britain) — railinfo.uk:** Estimated positions built from Network Rail and National Rail feeds. Powered by National Rail Enquiries. Data source: Rail Delivery Group. Contains public sector information licensed under the Open Government Licence v3.0. Independent app — please check station boards before travelling.
+
+---
+
+## Licence
+
+This app’s source code is licensed under **GPL-3.0** — see [LICENSE.txt](LICENSE.txt).
+
+In plain English: this software is free and open source. You are free to use it, read how it works, copy it, and change it. If you share your own changed version with other people, you must share it under the same free and open licence.
+
+The live map and transport data belong to the services listed above under their own open licences.
