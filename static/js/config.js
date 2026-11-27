@@ -19,7 +19,7 @@
   "use strict";
 
   var CONFIG = {
-    workerUrl: "",
+    workerUrl: "https://seclusa-transport-proxy.ambr3.workers.dev",
     remoteTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
     remoteBusUrl: "https://bustimes.org/vehicles.json",
     remoteBusMinZoom: 10,

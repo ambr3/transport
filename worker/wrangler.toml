@@ -16,6 +16,6 @@ compatibility_date = "2026-11-01"
 
 [vars]
 # Replace with your exact GitHub Pages origin (no trailing slash, comma-separated if more than one).
-ALLOWED_ORIGINS = "https://YOUR-USERNAME.github.io"
+ALLOWED_ORIGINS = "https://ambr3.github.io"
 PLANE_CACHE_TTL_SEC = "60"
 TRAIN_CACHE_TTL_SEC = "30"
