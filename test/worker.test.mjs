@@ -223,6 +223,51 @@ test("/api/trains caches whole-GB snapshot across requests", async () => {
   assert.equal(calls, 2);
 });
 
+test("worker follows a same-host redirect and rejects a redirect to another host", async () => {
+  let step = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      step += 1;
+      if (step === 1) {
+        const here = new URL(url);
+        return new Response(null, {
+          status: 302,
+          headers: { Location: `${here.origin}/v2/ok` },
+        });
+      }
+      return new Response(JSON.stringify({ now: 1, ac: [] }), { status: 200 });
+    },
+  });
+  const ok = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(step, 2);
+
+  const evil = createWorkerHandler({
+    fetchImpl: async () =>
+      new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } }),
+  });
+  const blocked = await evil(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(blocked.status, 502);
+
+  const noOrigin = await handler(
+    new Request("https://worker.example.workers.dev/api/auth", {
+      headers: { "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(noOrigin.status, 403);
+});
+
 test("daily plane cap seatbelt blocks further upstream calls once reached", async () => {
   let now = 1_760_000_000_000;
   let calls = 0;

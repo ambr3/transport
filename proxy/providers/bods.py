@@ -14,13 +14,13 @@ from __future__ import annotations
 import io
 import threading
 import time
-import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .base import VehicleProvider, in_bbox
+from ..upstream import read_url
 
 BODS_BULK_URL = "https://data.bus-data.dft.gov.uk/avl/download/bulk_archive"
 BODS_SOURCE_NAME = "Bus Open Data Service (DfT, OGL v3.0)"
@@ -193,19 +193,12 @@ def parse_siri_vm_zip(
 
 
 def _default_zip_fetcher(url: str, user_agent: str, timeout: float) -> bytes:
-    req = urllib.request.Request(
+    return read_url(
         url,
-        headers={
-            "User-Agent": user_agent,
-            "Accept": "application/zip, */*",
-        },
-        method="GET",
+        headers={"User-Agent": user_agent, "Accept": "application/zip, */*"},
+        timeout=timeout,
+        max_bytes=MAX_ZIP_BYTES,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = resp.read(MAX_ZIP_BYTES + 1)
-    if len(data) > MAX_ZIP_BYTES:
-        raise ValueError("BODS archive exceeded size safety limit")
-    return data
 
 
 class BodsProvider(VehicleProvider):

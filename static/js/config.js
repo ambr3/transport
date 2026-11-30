@@ -52,7 +52,6 @@
 
   root.TRANSPORT_CONFIG = CONFIG;
   root.TransportConfig = {
-    isLoopbackHost: isLoopbackHost,
     normalizeWorkerUrl: normalizeWorkerUrl,
     detectRuntimeMode: detectRuntimeMode
   };

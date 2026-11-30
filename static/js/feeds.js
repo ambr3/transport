@@ -34,7 +34,7 @@
     return lon >= bbox.west || lon <= bbox.east;
   }
 
-  function filterAndCapVehicles(vehicles, bbox, maxCount) {
+  function filterAndCapVehicles(vehicles, bbox, maxCount, pinId) {
     var list = Array.isArray(vehicles) ? vehicles : [];
     var cap = typeof maxCount === "number" && maxCount > 0 ? maxCount : 600;
     var matched = [];
@@ -47,8 +47,26 @@
     }
     var totalInBbox = matched.length;
     var truncated = totalInBbox > cap;
+    var sampled = truncated ? sampleAcrossModes(matched, cap) : matched.slice();
+    if (pinId) {
+      var kept = false;
+      for (var p = 0; p < sampled.length; p++) {
+        if (sampled[p] && sampled[p].id === pinId) {
+          kept = true;
+          break;
+        }
+      }
+      if (!kept) {
+        for (var q = 0; q < matched.length; q++) {
+          if (matched[q] && matched[q].id === pinId) {
+            sampled.push(matched[q]);
+            break;
+          }
+        }
+      }
+    }
     return {
-      vehicles: truncated ? sampleAcrossModes(matched, cap) : matched,
+      vehicles: sampled,
       totalInBbox: totalInBbox,
       truncated: truncated
     };

@@ -85,7 +85,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
   assert.equal(storage.getItem("seclusa.transport.recents"), null);
   assert.equal(storage.getItem("seclusa.transport.passphrase"), null);
   assert.equal(storage.getItem("seclusa.transport.view"), null);
-  assert.equal(storage.getItem("seclusa.settings"), null);
+  assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
 });
 
@@ -106,6 +106,7 @@ test("map view is remembered and junk is ignored", () => {
   assert.deepEqual(Store.getMapView(), { lat: 51.50741, lon: -0.12781, zoom: 11.2 });
   storage.setItem("seclusa.transport.view", "{\"lat\":99,\"lon\":0,\"zoom\":6}");
   assert.equal(Store.getMapView(), null);
+  assert.equal(storage.getItem("seclusa.transport.view"), null);
   assert.equal(Store.setMapView({ lat: 10, lon: 10, zoom: 2 }), null);
 });
 
@@ -216,6 +217,13 @@ test("client-side feed parsers normalize adsb.lol, railinfo.uk, and bustimes.org
   assert.equal(filtered.totalInBbox, 3);
   assert.equal(filtered.truncated, true);
   assert.equal(filtered.vehicles.length, 2);
+  const pinned = TransportFeeds.filterAndCapVehicles(
+    [planes[0], trains[0], buses[0]],
+    { south: 51.4, west: -0.5, north: 51.6, east: 0.0 },
+    1,
+    buses[0].id
+  );
+  assert.equal(pinned.vehicles[pinned.vehicles.length - 1].id, buses[0].id);
 });
 
 /* -------------------------------------------------------------------- geo */

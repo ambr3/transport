@@ -315,13 +315,11 @@
 
   root.Geo = {
     TILE_SIZE: TILE_SIZE,
-    MIN_ZOOM: MIN_ZOOM,
     MAX_ZOOM: MAX_ZOOM,
     UK_VIEW: UK_VIEW,
     clampLat: clampLat,
     wrapLon: wrapLon,
     clampZoom: clampZoom,
-    worldSize: worldSize,
     latLonToWorld: latLonToWorld,
     worldToLatLon: worldToLatLon,
     latLonToScreen: latLonToScreen,
@@ -330,7 +328,6 @@
     formatBbox: formatBbox,
     visibleTiles: visibleTiles,
     zoomAroundPoint: zoomAroundPoint,
-    CLUSTER_BELOW_ZOOM: CLUSTER_BELOW_ZOOM,
     clusterVehicles: clusterVehicles,
     hitScreenItem: hitScreenItem,
     findVehicleAtPoint: findVehicleAtPoint,

@@ -24,11 +24,11 @@ import threading
 import time
 import urllib.error
 import urllib.parse
-import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .base import VehicleProvider, in_bbox
+from ..upstream import read_url
 
 ADSB_LOL_URL = "https://api.adsb.lol/v2/point/{lat}/{lon}/{dist}"
 DEFAULT_UK_CENTER = (54.0, -2.2, 250)  # Covers UK in a single 250 NM request
@@ -183,18 +183,12 @@ def parse_readsb_payload(
 
 
 def _default_adsb_fetcher(url: str, user_agent: str, timeout: float) -> dict[str, Any]:
-    req = urllib.request.Request(
+    raw = read_url(
         url,
-        headers={
-            "User-Agent": user_agent,
-            "Accept": "application/json",
-        },
-        method="GET",
+        headers={"User-Agent": user_agent, "Accept": "application/json"},
+        timeout=timeout,
+        max_bytes=MAX_JSON_BYTES,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(MAX_JSON_BYTES + 1)
-    if len(raw) > MAX_JSON_BYTES:
-        raise ValueError("ADS-B response exceeded size safety limit")
     parsed = json.loads(raw.decode("utf-8"))
     if not isinstance(parsed, dict):
         raise ValueError("Unexpected ADS-B JSON payload shape")

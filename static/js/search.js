@@ -254,9 +254,7 @@
   }
 
   root.TransportSearch = {
-    MODES: MODES,
     RECENT_TTL_MS: RECENT_TTL_MS,
-    MAX_RECENTS: MAX_RECENTS,
     UK_PLACES: UK_PLACES,
     createModeState: createModeState,
     isAllActive: isAllActive,

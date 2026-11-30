@@ -585,5 +585,55 @@ class LiveProviderParserTests(unittest.TestCase):
         self.assertEqual(empty_calls, 1)
 
 
+class UpstreamRedirectTests(unittest.TestCase):
+    def test_redirect_must_stay_on_the_same_host(self) -> None:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from proxy.upstream import read_url
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                if self.path == "/jump":
+                    self.send_response(302)
+                    self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/ok")
+                    self.end_headers()
+                    return
+                if self.path == "/away":
+                    self.send_response(302)
+                    self.send_header("Location", "https://evil.example/steal")
+                    self.end_headers()
+                    return
+                body = b"ok-tile"
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, fmt: str, *args) -> None:
+                return
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        port = server.server_address[1]
+        try:
+            data = read_url(
+                f"http://127.0.0.1:{port}/jump",
+                headers={"User-Agent": "test"},
+                timeout=5,
+                max_bytes=1000,
+            )
+            self.assertEqual(data, b"ok-tile")
+            with self.assertRaises(ValueError):
+                read_url(
+                    f"http://127.0.0.1:{port}/away",
+                    headers={"User-Agent": "test"},
+                    timeout=5,
+                    max_bytes=1000,
+                )
+        finally:
+            server.shutdown()
+            server.server_close()
+
+
 if __name__ == "__main__":
     unittest.main()

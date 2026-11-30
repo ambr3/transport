@@ -861,8 +861,6 @@
     resize();
 
     return {
-      resize: resize,
-      redraw: scheduleDraw,
       flyTo: flyTo,
       zoomBy: zoomBy,
       resetUK: resetUK,

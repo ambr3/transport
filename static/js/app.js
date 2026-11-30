@@ -180,6 +180,9 @@
     var countText = state.meta && state.meta.truncated && state.meta.totalInBbox > state.vehicles.length
       ? state.vehicles.length + " of " + state.meta.totalInBbox.toLocaleString() + " " + countWord + " in view (zoom in for all)"
       : state.vehicles.length + " " + countWord + " in view";
+    if (state.tileFailedCount > 0) {
+      countText += " · " + state.tileFailedCount + " map tiles failed";
+    }
 
     var errors = [];
     Object.keys(state.sources || {}).forEach(function (k) {
@@ -229,8 +232,17 @@
     }
 
     // If the currently selected vehicle belongs to a mode that was turned off, close its card.
+    var kept = [];
+    for (var i = 0; i < state.vehicles.length; i++) {
+      var item = state.vehicles[i];
+      if (item && state.modes[item.type]) kept.push(item);
+    }
+    if (kept.length !== state.vehicles.length) {
+      state.vehicles = kept;
+      if (map) map.setVehicles(kept);
+    }
     var sel = findSelectedVehicle();
-    if (sel && !state.modes[sel.type]) {
+    if (state.selectedId && !sel) {
       selectVehicle(null);
     }
 
@@ -283,8 +295,52 @@
   }
 
   function applyVehiclePayload(payload) {
-    state.vehicles = Array.isArray(payload.vehicles) ? payload.vehicles : [];
-    state.sources = payload.sources && typeof payload.sources === "object" ? payload.sources : {};
+    var activeList = window.TransportSearch.activeModesList(state.modes);
+    var active = {};
+    for (var a = 0; a < activeList.length; a++) active[activeList[a]] = true;
+
+    var previous = state.vehicles;
+    var incoming = Array.isArray(payload.vehicles) ? payload.vehicles : [];
+    var vehicles = [];
+    for (var i = 0; i < incoming.length; i++) {
+      var item = incoming[i];
+      if (item && active[item.type]) vehicles.push(item);
+    }
+
+    var truncated = payload.meta && payload.meta.truncated;
+    if (truncated && state.selectedId) {
+      var seen = false;
+      for (var s = 0; s < vehicles.length; s++) {
+        if (vehicles[s].id === state.selectedId) {
+          seen = true;
+          break;
+        }
+      }
+      if (!seen) {
+        var prev = null;
+        for (var p = 0; p < previous.length; p++) {
+          if (previous[p] && previous[p].id === state.selectedId) {
+            prev = previous[p];
+            break;
+          }
+        }
+        if (prev && active[prev.type]) {
+          var bbox = map && map.getBbox ? map.getBbox() : null;
+          if (!bbox || !window.TransportFeeds || window.TransportFeeds.inBbox(prev.lat, prev.lon, bbox)) {
+            vehicles.push(prev);
+          }
+        }
+      }
+    }
+
+    var rawSources = payload.sources && typeof payload.sources === "object" ? payload.sources : {};
+    var sources = {};
+    Object.keys(rawSources).forEach(function (k) {
+      if (active[k]) sources[k] = rawSources[k];
+    });
+
+    state.vehicles = vehicles;
+    state.sources = sources;
     state.meta = payload.meta && typeof payload.meta === "object" ? payload.meta : null;
     state.fetchedAt = typeof payload.fetchedAt === "string" && payload.fetchedAt
       ? payload.fetchedAt
@@ -533,7 +589,8 @@
         var capped = Feeds.filterAndCapVehicles(
           combined,
           bbox,
-          typeof CFG.maxVehiclesInView === "number" ? CFG.maxVehiclesInView : 600
+          typeof CFG.maxVehiclesInView === "number" ? CFG.maxVehiclesInView : 600,
+          state.selectedId
         );
         applyVehiclePayload({
           vehicles: capped.vehicles,
@@ -924,16 +981,31 @@
     if (item.kind === "search_uk") {
       var activeModes = window.TransportSearch.activeModesList(state.modes);
       if (!activeModes.length || state.offline) return;
-      if (IS_REMOTE) {
-        var pool = [];
-        if (state.modes.plane) pool = pool.concat(remoteCache.plane.vehicles);
-        if (state.modes.train) pool = pool.concat(remoteCache.train.vehicles);
-        if (state.modes.bus) pool = pool.concat(remoteCache.bus.vehicles);
-        var localHits = window.TransportSearch.searchAll(item.query || "", pool, [], 10);
-        if (!localHits.length || !localHits[0].vehicle) {
-          toast("No matching transport found across loaded UK feeds");
-          return;
-        }
+    if (IS_REMOTE) {
+      var pool = [];
+      var waiting = false;
+      if (state.modes.plane) {
+        if (!remoteCache.plane.ts) waiting = true;
+        else pool = pool.concat(remoteCache.plane.vehicles);
+      }
+      if (state.modes.train) {
+        if (!remoteCache.train.ts) waiting = true;
+        else pool = pool.concat(remoteCache.train.vehicles);
+      }
+      if (state.modes.bus && remoteCache.bus.ts) {
+        pool = pool.concat(remoteCache.bus.vehicles);
+      }
+      if (waiting && !pool.length) {
+        toast("Still loading. Try the search again in a moment.");
+        return;
+      }
+      var localHits = window.TransportSearch.searchAll(item.query || "", pool, [], 10);
+      if (!localHits.length || !localHits[0].vehicle) {
+        toast(state.modes.bus
+          ? "No match in the loaded feeds. Buses only cover the map on screen."
+          : "No matching transport found across loaded UK feeds");
+        return;
+      }
         var foundV = localHits[0].vehicle;
         var foundZoom = foundV.type === "bus" ? 13 : 9;
         selectVehicle(foundV);
@@ -962,7 +1034,8 @@
             toast("No matching transport found across UK");
             return;
           }
-          var v = found[0];
+          var ranked = window.TransportSearch.searchAll(item.query || "", found, [], 1);
+          var v = ranked.length && ranked[0].vehicle ? ranked[0].vehicle : found[0];
           var zoom = v.type === "bus" ? 13 : 9;
           selectVehicle(v);
           map.flyTo(v.lat, v.lon, Math.max(map.getView().zoom, zoom));
@@ -1279,11 +1352,14 @@
   function boot() {
     try {
       if (window.top !== window.self) {
-        document.body.replaceChildren();
-        var blocked = document.createElement("p");
-        blocked.textContent = "Seclusa Transport does not run inside another page.";
-        document.body.appendChild(blocked);
-        return;
+        try { window.top.location = window.location; } catch (err) { /* cross-origin frame */ }
+        if (window.top !== window.self) {
+          document.body.replaceChildren();
+          var blocked = document.createElement("p");
+          blocked.textContent = "Seclusa Transport does not run inside another page.";
+          document.body.appendChild(blocked);
+          return;
+        }
       }
     } catch (err) {
       return;
@@ -1483,11 +1559,11 @@
     $("btn-clear-all").addEventListener("click", function () {
       window.Store.clearAll();
       state.recents = [];
-      window.Theme.apply("system");
-      if (window.Theme.paintModeChrome) window.Theme.paintModeChrome();
-      if (map) map.refreshTheme();
       closeSearchDropdown();
       closeSheets();
+      if (map) {
+        map.flyTo(window.Geo.UK_VIEW.lat, window.Geo.UK_VIEW.lon, window.Geo.UK_VIEW.zoom);
+      }
       if (IS_REMOTE) {
         lockApp("");
       }

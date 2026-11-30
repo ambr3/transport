@@ -36,6 +36,7 @@ if __package__ in (None, ""):
         parse_modes,
     )
     from proxy.tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
+    from proxy.upstream import validate_upstream_url
 else:
     from .providers import (
         ADSB_LOL_URL,
@@ -49,6 +50,7 @@ else:
         parse_modes,
     )
     from .tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
+    from .upstream import validate_upstream_url
 
 ALLOWED_HOSTS = {"127.0.0.1", "localhost", "::1"}
 DEFAULT_HOST = "127.0.0.1"
@@ -85,8 +87,6 @@ CSP_HEADER = (
     "frame-ancestors 'none'"
 )
 
-LOOPBACK_HTTP_HOSTS = {"127.0.0.1", "localhost", "::1"}
-
 PERMISSIONS_POLICY = (
     "camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
     "interest-cohort=(), browsing-topics=()"
@@ -104,23 +104,6 @@ EXTRA_MIME_TYPES = {
     ".png": "image/png",
     ".ico": "image/x-icon",
 }
-
-
-def validate_upstream_url(url: str) -> str:
-    """Allow https anywhere, and plain http only for a receiver on this machine."""
-    raw = url.strip()
-    parts = urllib.parse.urlsplit(raw)
-    if parts.username or parts.password:
-        raise ValueError("Upstream URL must not include a username or password")
-    host = (parts.hostname or "").lower().strip("[]")
-    if parts.scheme == "https" and host:
-        return raw
-    if parts.scheme == "http" and host in LOOPBACK_HTTP_HOSTS:
-        return raw
-    raise ValueError(
-        "Upstream URL must be https, or http on this machine (127.0.0.1, localhost, ::1): "
-        + raw
-    )
 
 
 class ApiRateLimiter:
@@ -429,6 +412,19 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             ).lower()
             if q in haystack:
                 matched.append(v)
+
+        def rank(vehicle: dict[str, Any]) -> int:
+            label = str(vehicle.get("label") or "").lower()
+            title = str(vehicle.get("title") or "").lower()
+            if label == q or title == q:
+                return 100
+            if label.startswith(q) or title.startswith(q):
+                return 80
+            if f" {q}" in f" {label}" or f" {q}" in f" {title}":
+                return 60
+            return 40
+
+        matched.sort(key=rank, reverse=True)
         self._send_json(
             HTTPStatus.OK,
             {

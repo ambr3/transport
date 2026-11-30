@@ -11,10 +11,10 @@ from __future__ import annotations
 import os
 import threading
 import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 from typing import Callable
+
+from .upstream import read_url
 
 MIN_ZOOM = 0
 MAX_ZOOM = 18
@@ -45,19 +45,13 @@ def validate_tile_coords(z: int, x: int, y: int) -> tuple[int, int, int]:
 
 
 def _default_fetcher(url: str, user_agent: str, timeout: float) -> bytes:
-    req = urllib.request.Request(
+    data = read_url(
         url,
-        headers={
-            "User-Agent": user_agent,
-            "Accept": "image/png",
-        },
-        method="GET",
+        headers={"User-Agent": user_agent, "Accept": "image/png"},
+        timeout=timeout,
+        max_bytes=MAX_TILE_BYTES,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        if resp.status != 200:
-            raise urllib.error.HTTPError(url, resp.status, "Upstream error", resp.headers, None)
-        data = resp.read(MAX_TILE_BYTES + 1)
-    if len(data) > MAX_TILE_BYTES or not data.startswith(PNG_SIGNATURE):
+    if not data.startswith(PNG_SIGNATURE):
         raise ValueError("Upstream response is not a valid PNG tile")
     return data
 

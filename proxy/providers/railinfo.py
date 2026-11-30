@@ -17,11 +17,11 @@ from __future__ import annotations
 import json
 import threading
 import time
-import urllib.request
 from datetime import datetime, timezone
 from typing import Any, Callable
 
 from .base import VehicleProvider, in_bbox
+from ..upstream import read_url
 
 RAILINFO_MAP_URL = "https://api.railinfo.uk/map/trains"
 RAILINFO_SOURCE_NAME = "railinfo.uk (Network Rail & National Rail Darwin)"
@@ -175,18 +175,12 @@ def parse_railinfo_payload(payload: dict[str, Any], *, now: float | None = None)
 
 
 def _default_json_fetcher(url: str, user_agent: str, timeout: float) -> dict[str, Any]:
-    req = urllib.request.Request(
+    raw = read_url(
         url,
-        headers={
-            "User-Agent": user_agent,
-            "Accept": "application/json",
-        },
-        method="GET",
+        headers={"User-Agent": user_agent, "Accept": "application/json"},
+        timeout=timeout,
+        max_bytes=MAX_JSON_BYTES,
     )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        raw = resp.read(MAX_JSON_BYTES + 1)
-    if len(raw) > MAX_JSON_BYTES:
-        raise ValueError("railinfo response exceeded size safety limit")
     parsed = json.loads(raw.decode("utf-8"))
     if not isinstance(parsed, dict):
         raise ValueError("Unexpected railinfo payload shape")

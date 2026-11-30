@@ -111,6 +111,36 @@ function parseRetryAfterMs(headerVal, fallbackMs) {
   return fallbackMs;
 }
 
+function endpointKey(urlString) {
+  const u = new URL(urlString);
+  if (u.username || u.password) throw new Error("Upstream URL rejected");
+  if (u.protocol !== "https:" && u.protocol !== "http:") throw new Error("Upstream URL rejected");
+  const port = u.port || (u.protocol === "https:" ? "443" : "80");
+  return `${u.protocol}//${u.hostname}:${port}`;
+}
+
+export async function fetchChecked(fetchImpl, url, headers) {
+  const originKey = endpointKey(url);
+  let current = url;
+  for (let hop = 0; hop < 4; hop += 1) {
+    const upstream = await fetchImpl(current, {
+      method: "GET",
+      headers,
+      redirect: "manual",
+    });
+    if (upstream.status >= 300 && upstream.status < 400) {
+      const loc = upstream.headers.get("Location");
+      if (!loc) throw new Error("Upstream redirect rejected");
+      const next = new URL(loc, current);
+      if (endpointKey(next.toString()) !== originKey) throw new Error("Upstream redirect rejected");
+      current = next.toString();
+      continue;
+    }
+    return upstream;
+  }
+  throw new Error("Upstream redirect rejected");
+}
+
 export function createWorkerHandler(deps = {}) {
   const fetchImpl = deps.fetchImpl || ((...args) => globalThis.fetch(...args));
   const nowFn = deps.nowFn || (() => Date.now());
@@ -215,7 +245,7 @@ export function createWorkerHandler(deps = {}) {
             "Accept": "application/json",
             ...extraUpstreamHeaders,
           };
-          const upstream = await fetchImpl(url, { method: "GET", headers: reqHeaders });
+          const upstream = await fetchChecked(fetchImpl, url, reqHeaders);
           if (upstream.status === 429) {
             const backoffMs = parseRetryAfterMs(upstream.headers.get("Retry-After"), 60_000);
             slot.backoffUntil = nowFn() + backoffMs;
@@ -304,7 +334,7 @@ export function createWorkerHandler(deps = {}) {
     const cors = buildCorsHeaders(origin, allowedOrigins);
 
     // Block cross-origin requests from unlisted origins before doing anything else.
-    if (origin && !allowedOrigins.includes(origin)) {
+    if (!origin || !allowedOrigins.includes(origin)) {
       return jsonResponse({ ok: false, error: "Origin not allowed" }, 403, cors);
     }
 

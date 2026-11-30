@@ -150,26 +150,6 @@
     return value;
   }
 
-  function getBackground() {
-    return getSettings().background;
-  }
-
-  function setBackground(background) {
-    var value = normalizeBackground(background);
-    setSettings({ background: value });
-    return value;
-  }
-
-  function getBgCustom() {
-    return getSettings().bgCustom;
-  }
-
-  function setBgCustom(hex) {
-    var value = normalizeHex(hex) || "#5faff0";
-    setSettings({ bgCustom: value, background: "custom" });
-    return value;
-  }
-
   // --------------------------------------------------------- data & recents
 
   function getData() {
@@ -222,9 +202,12 @@
     var lat = Number(stored.lat);
     var lon = Number(stored.lon);
     var zoom = Number(stored.zoom);
-    if (!Number.isFinite(lat) || lat < -85.05112878 || lat > 85.05112878) return null;
-    if (!Number.isFinite(lon) || lon < -180 || lon > 180) return null;
-    if (!Number.isFinite(zoom) || zoom < 4 || zoom > 18) return null;
+    if (!Number.isFinite(lat) || lat < -85.05112878 || lat > 85.05112878
+      || !Number.isFinite(lon) || lon < -180 || lon > 180
+      || !Number.isFinite(zoom) || zoom < 4 || zoom > 18) {
+      removeRaw(KEY_VIEW);
+      return null;
+    }
     return { lat: lat, lon: lon, zoom: zoom };
   }
 
@@ -242,18 +225,20 @@
     if (next.lat < -85.05112878 || next.lat > 85.05112878) return null;
     if (next.lon < -180 || next.lon > 180) return null;
     if (next.zoom < 4 || next.zoom > 18) return null;
+    var existing = readMapView();
+    if (existing && existing.lat === next.lat && existing.lon === next.lon && existing.zoom === next.zoom) {
+      return existing;
+    }
     writeJSON(KEY_VIEW, next);
     return next;
   }
 
-  /** Removes everything this app owns, and nothing else. */
+  /** Removes this app's saved data. Shared Seclusa theme settings stay. */
   function clearAll() {
     removeRaw(KEY_DATA);
     removeRaw(KEY_RECENTS);
     removeRaw(KEY_PASSPHRASE);
     removeRaw(KEY_VIEW);
-    removeRaw(KEY_SETTINGS);
-    removeRaw(KEY_THEME);
   }
 
   window.Store = {
@@ -267,14 +252,8 @@
     clearPassphrase: clearPassphrase,
     getMapView: readMapView,
     setMapView: writeMapView,
-    getSettings: getSettings,
-    setSettings: setSettings,
     getTheme: getTheme,
     setTheme: setTheme,
-    getBackground: getBackground,
-    setBackground: setBackground,
-    getBgCustom: getBgCustom,
-    setBgCustom: setBgCustom,
     clearAll: clearAll,
     isPersistent: function () {
       return !!store;
