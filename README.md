@@ -14,7 +14,7 @@ If you are really interested, [contact me](https://ambr3.github.io/site/) for th
 
 ## Privacy
 
-Nothing is looked up until you tap a button.
+Live planes, buses, trains, and paths are looked up only after you turn that button on. The map pictures themselves load once the page is open (and, on the public site, once the shared password is accepted).
 
 No account. No adverts. No tracking.
 
@@ -67,7 +67,7 @@ Do not use this app to find your way. It is not an official service. The informa
 
 This project was built by a hobbyist using AI coding tools, mainly Cursor. I review the code as carefully as I can, but I'm not a professional software developer.
 
-I keep it local-first, with no server-side code, to limit the risk. Even so, use it at your own risk. Avoid relying on it for anything that handles sensitive data or needs strong security.
+The public site uses a small Cloudflare helper for the shared password and the live feeds. A local copy can use the Python helper on this computer instead. Use it at your own risk. Avoid relying on it for anything that handles sensitive data or needs strong security.
 
 The code is open source, so anyone is welcome to read, improve, or fix it. If you spot a security issue or a bug, please open an issue or a pull request.
 

@@ -749,6 +749,57 @@ class PathsNormalizerTests(unittest.TestCase):
         result = fetch_paths(50.90, 0.01, 50.93, 0.04, timeout=5, fetcher=fetcher)
         self.assertEqual(result["features"][0]["kind"], "footpath")
 
+    def test_paths_keep_footpaths_and_add_cycle_routes(self) -> None:
+        import json
+
+        from proxy.paths import fetch_paths
+
+        def fetcher(base, user_agent, timeout, body):
+            del base, user_agent, timeout
+            query = body.decode("utf-8")
+            if "relation" not in query:
+                return json.dumps(
+                    {
+                        "elements": [
+                            {
+                                "type": "way",
+                                "id": 1,
+                                "tags": {"designation": "public_footpath"},
+                                "geometry": [
+                                    {"lat": 50.91, "lon": 0.02},
+                                    {"lat": 50.92, "lon": 0.03},
+                                ],
+                            }
+                        ]
+                    }
+                ).encode("utf-8")
+            return json.dumps(
+                {
+                    "elements": [
+                        {
+                            "type": "relation",
+                            "id": 9,
+                            "tags": {"type": "route", "route": "bicycle", "network": "ncn", "ref": "21"},
+                            "members": [
+                                {
+                                    "type": "way",
+                                    "ref": 3,
+                                    "geometry": [
+                                        {"lat": 50.91, "lon": 0.02},
+                                        {"lat": 50.915, "lon": 0.025},
+                                    ],
+                                }
+                            ],
+                        }
+                    ]
+                }
+            ).encode("utf-8")
+
+        result = fetch_paths(51.10, 0.11, 51.13, 0.14, timeout=5, fetcher=fetcher)
+        kinds = {f["kind"] for f in result["features"]}
+        self.assertIn("footpath", kinds)
+        self.assertIn("cycle_route", kinds)
+
 
 class UpstreamRedirectTests(unittest.TestCase):
     def test_redirect_must_stay_on_the_same_host(self) -> None:

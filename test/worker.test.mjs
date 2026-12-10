@@ -163,7 +163,7 @@ test("/api/paths requires passphrase and returns normalized Overpass features", 
   assert.equal(ok.status, 200);
   const body = await ok.json();
   assert.equal(body.features[0].kind, "cycleway");
-  assert.equal(calls, 1);
+  assert.equal(calls, 2);
 });
 
 test("/api/buses requires passphrase and returns bustimes vehicles", async () => {
@@ -245,7 +245,7 @@ test("/api/paths skips HTML Overpass replies and tries the next mirror", async (
   assert.equal(resp.status, 200);
   const body = await resp.json();
   assert.equal(body.features[0].kind, "bridleway");
-  assert.equal(calls.length, 2);
+  assert.equal(calls.length, 3);
 });
 
 test("/api/paths falls back to ways when the cycle-route query has no elements", async () => {

@@ -360,6 +360,8 @@
     if (pathsFetch && pathsFetch.abort) pathsFetch.abort();
     var controller = typeof AbortController === "function" ? new AbortController() : null;
     pathsFetch = controller;
+    var pathsReq = (state.pathsReq || 0) + 1;
+    state.pathsReq = pathsReq;
     var headers = {};
     if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
     window.fetch(url, {
@@ -377,7 +379,7 @@
       }
       return resp.json();
     }).then(function (raw) {
-      if (!state.paths) return;
+      if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
       var features = Paths.normalizeFeatures(raw);
       state.pathFeatures = features;
       state.pathError = null;
@@ -385,7 +387,7 @@
       renderStatus();
     }).catch(function (err) {
       if (err && err.name === "AbortError") return;
-      if (!state.paths) return;
+      if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
       state.pathError = err && err.message ? err.message : "Paths failed";
       renderStatus();
     });
@@ -437,6 +439,12 @@
       try { activeFetch.abort(); } catch (err) { /* ignore */ }
       activeFetch = null;
     }
+    if (pathsFetch && pathsFetch.abort) {
+      try { pathsFetch.abort(); } catch (err2) { /* ignore */ }
+    }
+    pathsFetch = null;
+    window.clearTimeout(pathsTimer);
+    pathsTimer = null;
   }
 
   function stopPolling() {
@@ -639,7 +647,8 @@
     var minZoom = typeof CFG.remoteBusMinZoom === "number" ? CFG.remoteBusMinZoom : 10;
     var slot = remoteCache.bus;
 
-    if (!view || view.zoom < minZoom) {
+    var busArea = (bbox.north - bbox.south) * (bbox.east - bbox.west);
+    if (!view || view.zoom < minZoom || !(busArea > 0) || busArea > 0.15) {
       return Promise.resolve({
         mode: "bus",
         vehicles: [],
@@ -692,7 +701,11 @@
         authErr.code = "AUTH_FAILED";
         throw authErr;
       }
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          throw new Error((body && body.error) || ("HTTP " + resp.status));
+        });
+      }
       return resp.json();
     }).then(function (raw) {
       var list = raw && Array.isArray(raw.vehicles) ? raw.vehicles : (Array.isArray(raw) ? raw : []);
@@ -1602,6 +1615,12 @@
 
   function loadBoard(force) {
     if (!boardState.type) return;
+    var boardReq = (boardState.req || 0) + 1;
+    boardState.req = boardReq;
+    var wantType = boardState.type;
+    var wantCrs = boardState.crs;
+    var wantAtco = boardState.atco;
+    var wantTab = boardState.tab;
     boardState.loading = true;
     paintBoardChrome();
     setBoardStatus("Loading…");
@@ -1642,6 +1661,8 @@
       }
     }
     req.then(function (board) {
+      if (boardReq !== boardState.req) return;
+      if (boardState.type !== wantType || boardState.crs !== wantCrs || boardState.atco !== wantAtco || boardState.tab !== wantTab) return;
       state.board = board;
       boardState.loading = false;
       if (board.name) boardState.name = board.name;
@@ -1654,6 +1675,7 @@
         + (force ? " · refreshed" : "")
       );
     }).catch(function (err) {
+      if (boardReq !== boardState.req) return;
       boardState.loading = false;
       setBoardStatus(err && err.message ? err.message : "Could not load board");
       renderBoardRows({ rows: [] });
@@ -1695,12 +1717,6 @@
       var p = places[i];
       if (!p) continue;
       if (String(p.name || "").toLowerCase() === n) return p;
-    }
-    for (var j = 0; j < places.length; j++) {
-      var p2 = places[j];
-      if (!p2) continue;
-      var pn = String(p2.name || "").toLowerCase();
-      if (pn.indexOf(n) !== -1 || n.indexOf(pn) !== -1) return p2;
     }
     return null;
   }
@@ -1900,7 +1916,10 @@
     if (map) {
       map.setTilesEnabled(false);
       map.setVehicles([]);
+      map.setPaths([]);
     }
+    state.pathFeatures = [];
+    state.pathError = null;
     selectVehicle(null);
     closeSheets();
 

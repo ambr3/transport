@@ -94,7 +94,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
     removeItem(k) { delete this._v[k]; },
   };
   const cacheMock = {
-    keys: async () => ["seclusa-transport-v0.3.1", "seclusaweather-v0.9.18"],
+    keys: async () => ["seclusa-transport-v0.3.2", "seclusaweather-v0.9.18"],
     delete: async (k) => { deletedCaches.push(k); return true; },
   };
   const { Store } = load("store.js", { localStorage: storage, caches: cacheMock });
@@ -110,7 +110,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
   assert.equal(storage.getItem("seclusa.transport.settings"), null);
   assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
-  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.3.1"]);
+  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.3.2"]);
 });
 
 test("map view is remembered and junk is ignored", () => {

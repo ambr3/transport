@@ -70,9 +70,15 @@ def _post_overpass(
     import urllib.request
 
     validate_upstream_url(url)
+
+    class _NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, req, fp, code, msg, headers, newurl):
+            return None
+
+    opener = urllib.request.build_opener(_NoRedirect)
     req = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=timeout) as resp:
             data = resp.read(MAX_JSON_BYTES + 1)
     except urllib.error.HTTPError as exc:
         detail = ""
@@ -102,6 +108,18 @@ def _ways_query(south: float, west: float, north: float, east: float) -> str:
   way["highway"="cycleway"]({bbox});
 );
 out geom;
+""".strip()
+
+
+def _cycle_routes_query(south: float, west: float, north: float, east: float) -> str:
+    """Signed NCN/RCN/LCN routes only. Kept separate so a failure cannot drop footpaths."""
+    bbox = _bbox_clause(south, west, north, east)
+    return f"""
+[out:json][timeout:25];
+relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"]({bbox})->.routes;
+way(r.routes)({bbox});
+out geom;
+.routes out tags;
 """.strip()
 
 
@@ -277,11 +295,18 @@ def fetch_paths(
         return None
 
     try:
-        # Footpaths first. The cycle-route query is heavier and must not hide them.
+        # Footpaths first. A failed cycle-route query must not hide them.
         parsed = _load_query(_ways_query(*bbox))
     except Exception:
         parsed = None
-    if parsed is None:
+    if parsed is not None:
+        try:
+            routes = _load_query(_cycle_routes_query(*bbox))
+        except Exception:
+            routes = None
+        if routes is not None and isinstance(routes.get("elements"), list):
+            parsed = {"elements": list(parsed.get("elements") or []) + routes["elements"]}
+    else:
         try:
             parsed = _load_query(_overpass_query(*bbox))
         except Exception:

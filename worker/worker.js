@@ -251,6 +251,17 @@ out geom;
 `.trim();
 }
 
+function buildOverpassCycleRoutesQuery(south, west, north, east) {
+  const bbox = overpassBbox(south, west, north, east);
+  return `
+[out:json][timeout:25];
+relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox})->.routes;
+way(r.routes)(${bbox});
+out geom;
+.routes out tags;
+`.trim();
+}
+
 function buildOverpassPathsQuery(south, west, north, east) {
   const bbox = overpassBbox(south, west, north, east);
   return `
@@ -988,6 +999,17 @@ export function createWorkerHandler(deps = {}) {
         let loaded = await loadOverpass(buildOverpassWaysQuery(south, west, north, east));
         if (loaded.parsed == null) {
           loaded = await loadOverpass(buildOverpassPathsQuery(south, west, north, east));
+        } else {
+          const routes = await loadOverpass(buildOverpassCycleRoutesQuery(south, west, north, east));
+          if (routes.parsed && Array.isArray(routes.parsed.elements)) {
+            loaded = {
+              parsed: {
+                elements: loaded.parsed.elements.concat(routes.parsed.elements),
+              },
+              lastStatus: loaded.lastStatus,
+              lastFail: loaded.lastFail,
+            };
+          }
         }
         const parsed = loaded.parsed;
         const lastStatus = loaded.lastStatus;
