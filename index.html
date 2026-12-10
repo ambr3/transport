@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.2.4">
+  <meta name="version" content="0.2.6">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -25,7 +25,7 @@
         and your passphrase-gated Cloudflare Worker (*.workers.dev).
     No inline scripts, no inline styles, no third-party scripts or trackers.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'self'; connect-src 'self' https://bustimes.org https://seclusa-transport-proxy.ambr3.workers.dev; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'none'; connect-src 'self' https://bustimes.org https://seclusa-transport-proxy.ambr3.workers.dev; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
 
   <title>Seclusa Transport</title>
 
@@ -119,6 +119,15 @@
           <button type="button" class="mode-chip mode-chip--train" data-mode="train" aria-pressed="false">
             <span class="mode-dot mode-dot--train" aria-hidden="true"></span>Train
           </button>
+          <button
+            type="button"
+            class="mode-chip mode-chip--paths"
+            data-mode="paths"
+            aria-pressed="false"
+            title="Public footpaths, bridleways, byways, and cycle routes from OpenStreetMap"
+          >
+            <span class="mode-dot mode-dot--paths" aria-hidden="true"></span>Paths
+          </button>
         </div>
 
         <div class="live-controls" id="live-controls" hidden>
@@ -129,8 +138,9 @@
     </div>
 
     <div class="status-pill" id="status-pill" role="status" aria-live="polite">
-      Select Plane, Bus, Train, or All to show transport on the map.
+      Select Plane, Bus, Train, Paths, or All. Paths stays separate from All.
     </div>
+    <div class="paths-legend" id="paths-legend" hidden aria-label="Paths legend"></div>
   </header>
 
   <!-- Zoom and UK overview controls -->
@@ -177,6 +187,7 @@
         <span class="card-meta-value" id="card-source">—</span>
       </div>
     </div>
+    <p class="card-credit" id="card-credit"></p>
 
     <div class="card-actions">
       <button type="button" class="btn" id="btn-follow" aria-pressed="false">Follow</button>
@@ -188,7 +199,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.2.4</span>
+      · <span id="app-version">v0.2.6</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -202,7 +213,7 @@
       </svg>
     </p>
     <p class="footer-pill attribution" aria-label="Map and data sources">
-      <span>Map © OpenStreetMap contributors</span>
+      <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a>
       <span class="attr-sep" id="attr-sep" hidden>·</span>
       <span id="source-badge" hidden></span>
     </p>
@@ -211,6 +222,32 @@
 
 <!-- Scrim & modal sheets -->
 <div class="scrim" id="scrim" hidden></div>
+
+<section
+  class="sheet sheet--wide"
+  id="sheet-board"
+  role="dialog"
+  aria-modal="true"
+  aria-labelledby="sheet-board-title"
+  hidden
+>
+  <div class="sheet-head">
+    <h2 class="sheet-title" id="sheet-board-title">Board</h2>
+    <div class="board-head-actions">
+      <button type="button" class="mini-btn" id="btn-board-refresh" title="Refresh board">Refresh</button>
+      <button type="button" class="sheet-close" data-close-sheet="sheet-board" aria-label="Close board">×</button>
+    </div>
+  </div>
+  <p class="sheet-hint" id="board-privacy-note">
+    This lookup names the station or stop to the live feed. Check the real display before you travel.
+  </p>
+  <div class="board-tabs" id="board-tabs" role="tablist" aria-label="Board type" hidden>
+    <button type="button" class="board-tab" role="tab" id="board-tab-departures" data-board-tab="departures" aria-selected="true">Departures</button>
+    <button type="button" class="board-tab" role="tab" id="board-tab-arrivals" data-board-tab="arrivals" aria-selected="false">Arrivals</button>
+  </div>
+  <p class="board-status" id="board-status" role="status" aria-live="polite"></p>
+  <div class="board-list" id="board-list"></div>
+</section>
 
 <section
   class="sheet"
@@ -253,80 +290,71 @@
     <p class="source-status-line">
       <strong>Active live feeds:</strong> <span id="sources-feed-name">None switched on yet</span>
     </p>
-    <p class="sheet-hint">
-      Nothing is looked up until you tap <strong>Plane</strong>, <strong>Bus</strong>, <strong>Train</strong>, or <strong>All</strong>. This app itself is free, open-source software that anyone can read and share; the live maps and vehicle locations come straight from the public services below, each under its own free-to-use licence.
+    <p class="sheet-hint" id="sources-privacy-note">
+      Nothing is looked up until you tap a button. No account, no adverts, no tracking. The app does not use where you are standing.
+    </p>
+    <p class="sheet-hint" id="sources-network-note">
+      The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
+    </p>
+    <p class="sheet-hint" id="sources-passphrase-note">
+      Do not use this app to find your way. It is not official. The information can be wrong or late. Check the real screen and the real signs. The password on the front of this page is one shared password, not a private login.
     </p>
   </div>
 
   <div class="sheet-block">
-    <p class="sheet-label">Where everything comes from &amp; how it works</p>
+    <p class="sheet-label">Where it comes from</p>
     <div class="source-cards">
       <article class="source-card">
         <div class="source-card-head">
           <strong>Map — OpenStreetMap</strong>
-          <span class="source-licence">Free open map</span>
+          <span class="source-licence">Free map</span>
         </div>
-        <p class="source-desc">
-          The streets, towns, and coastlines come from OpenStreetMap, a free map of the world made by volunteers. This app only fetches the small squares of map you are looking at right now. On the computer-only version those squares are kept on this computer for 14 days. On the web version they are fetched as you look and are not saved by this app.
-        </p>
-        <p class="source-credit">
-          Map © OpenStreetMap contributors — licensed under the Open Database License (ODbL 1.0, openstreetmap.org/copyright).
-        </p>
+        <p class="source-desc">A free map made by volunteers. They can see which part of the map you are looking at.</p>
+        <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong>Planes (UK) — adsb.lol</strong>
-          <span class="source-licence">Free open data</span>
+          <strong>Planes — adsb.lol</strong>
+          <span class="source-licence">Free map licence</span>
         </div>
-        <p class="source-desc">
-          Aircraft broadcast public radio signals saying where they are, how high they are flying, and how fast they are moving. Volunteers pick those signals up and share them on <strong>adsb.lol</strong>. This app asks for one wide picture — a 250 nautical mile circle centred on northern England, so Shetland and the far southwest can sit outside it — then shows only the bit on your screen. The plane service does not see which airport you opened. On the web version that picture is refreshed about once a minute. On the computer-only version it is about every 35 seconds. If you have your own radio aerial at home, the computer-only version can read that directly.
-        </p>
-        <p class="source-credit">
-          Aircraft data © adsb.lol contributors — licensed under the Open Database License (ODbL 1.0). Free daily fair-use limit applies; provided as-is and not for navigation. (If switched to adsb.fi instead, that service is for personal, non-commercial use only.)
-        </p>
+        <p class="source-desc">A wide picture of planes over the UK. They do not see the town name on your screen. Not for flying.</p>
+        <p class="source-credit">Aircraft positions were obtained from adsb.lol and are available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="noopener noreferrer">Open Database Licence</a>.</p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong id="source-bus-title">Buses (England) — UK Bus Open Data Service</strong>
-          <span class="source-licence">UK Government open data</span>
+          <strong id="source-bus-title">Buses and bus stops — bustimes.org</strong>
+          <span class="source-licence" id="source-bus-licence">Government open data</span>
         </div>
-        <p class="source-desc" id="source-bus-desc">
-          Bus companies across England send their live bus locations to the UK Department for Transport’s free public bus service. Every 35 seconds (while Bus is turned on), this app fetches the whole-England picture, ignores any bus that hasn’t checked in for over 15 minutes, and picks out only the buses in the area you are looking at — so nobody sees which town, route, or bus stop you are checking. Covers England (plus English routes crossing into neighbouring countries); Scotland and Wales use separate services.
-        </p>
-        <p class="source-credit" id="source-bus-credit">
-          Contains public sector information licensed under the Open Government Licence v3.0. Source: Department for Transport (data.bus-data.dft.gov.uk). Independent app — not run by the government or any bus company.
-        </p>
+        <p class="source-desc" id="source-bus-desc">UK government bus data, shown by bustimes.org. They can see the area on the map, and the stop if you ask for times. The app asks you first before a named stop.</p>
+        <p class="source-credit" id="source-bus-credit">Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener noreferrer">Open Government Licence v3.0</a>.</p>
+        <p class="source-credit">The information has been taken from the bus open data digital service internet site.</p>
+        <p class="source-credit">While the Secretary of State strives to preserve the integrity and quality of information on the bus open data digital service internet site, the Secretary of State cannot warrant the accuracy or quality of the information on the site.</p>
+        <p class="source-credit">This app does not have the endorsement, affiliation, support or approval of the Secretary of State.</p>
+        <p class="source-credit">Contains Transport for Greater Manchester data. Contains OS data © Crown copyright and database right 2025. <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong>Trains (Great Britain) — railinfo.uk</strong>
-          <span class="source-licence">Public rail data</span>
+          <strong>Trains and station boards — railinfo.uk</strong>
+          <span class="source-licence">National Rail data</span>
         </div>
-        <p class="source-desc">
-          Passenger trains in Britain do not usually share a live GPS dot with the public. Instead, each train’s position is an <strong>estimate</strong> worked out between the last station or signal it passed and the next one it is due to reach — so the marker shows roughly where the train is along the line, not its exact spot. Every 30 seconds (while Train is turned on), this app fetches the whole-Britain picture from <strong>railinfo.uk</strong> and shows only the area on your screen, keeping your searches private.
-        </p>
-        <p class="source-credit">
-          Powered by National Rail Enquiries. Data source: Rail Delivery Group. Contains public sector information licensed under the Open Government Licence v3.0 (Network Rail open feeds). Shared via railinfo.uk (free fair-use service). Independent app — please check station boards before travelling.
-        </p>
+        <p class="source-desc">From Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. The app asks you first. Check the real board.</p>
+        <p class="source-credit"><a href="https://www.nationalrail.co.uk/" rel="noopener noreferrer">Powered by National Rail Enquiries</a></p>
+        <p class="source-credit">Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener noreferrer">Open Government Licence v3.0</a>.</p>
+        <p class="source-credit">This app is not an official Network Rail or National Rail service, and it does not use their logo.</p>
+      </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Paths and cycle routes — OpenStreetMap</strong>
+          <span class="source-licence">Free map</span>
+        </div>
+        <p class="source-desc">Footpaths, bridleways, and signed cycle routes for the area on screen. Paths is its own button. They can see that area. Check the signs.</p>
+        <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
     </div>
-  </div>
-
-  <div class="sheet-block">
-    <p class="sheet-label">What stays private on your device</p>
-    <p class="sheet-hint" id="sources-privacy-note">
-      No accounts, no adverts, and no tracking. GPS stays off, so the app never knows where you are — type a place name to jump somewhere. On the computer-only version, plane, bus, and train files are wide snapshots filtered on this computer, so those services do not see which town you opened. OpenStreetMap still sees the map squares on screen. Any places you search for are forgotten after 3 days.
-    </p>
-  </div>
-
-  <div class="sheet-block">
-    <p class="sheet-label">What goes out over the internet</p>
-    <p class="sheet-hint" id="sources-network-note">
-      Only the squares of map you look at on screen, plus the 250 nautical mile plane circle, the England bus file, and the Britain train snapshot — and only while you actually have those buttons switched on.
-    </p>
   </div>
 
   <div class="sheet-actions">
@@ -354,7 +382,7 @@
     </div>
 
     <p class="gate-desc" id="gate-desc">
-      Friends &amp; family access. Enter the shared passphrase to unlock the map and live UK plane, bus, and train feeds.
+      Enter the shared password to open the map.
     </p>
 
     <div class="gate-field">
@@ -368,13 +396,13 @@
         autocapitalize="off"
         spellcheck="false"
       >
-      <button type="button" class="btn btn--accent" id="btn-gate-unlock">Unlock</button>
+      <button type="button" class="btn btn--accent" id="btn-gate-unlock">Agree</button>
     </div>
 
     <p class="gate-error" id="gate-error" role="alert" hidden></p>
 
-    <p class="gate-note">
-      Verified server-side by your Cloudflare Worker before any map tile or live transport request is made. No accounts, no tracking, no GPS.
+    <p class="gate-note" id="gate-disclaimer">
+      Use this app at your own risk. It can be wrong or late. It is not an official service. Do not use it to find your way. By typing the password and tapping Agree, you agree to this.
     </p>
   </div>
 </section>
@@ -386,6 +414,8 @@
 <script src="static/js/theme.js"></script>
 <script src="static/js/geo.js"></script>
 <script src="static/js/feeds.js"></script>
+<script src="static/js/boards.js"></script>
+<script src="static/js/paths.js"></script>
 <script src="static/js/search.js"></script>
 <script src="static/js/map.js"></script>
 <script src="static/js/app.js"></script>

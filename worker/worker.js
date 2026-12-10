@@ -23,12 +23,215 @@
 
 const ADSB_UK_URL = "https://api.adsb.lol/v2/point/54.0/-2.2/250";
 const RAILINFO_GB_URL = "https://api.railinfo.uk/map/trains";
+const RAILINFO_STATIONS_URL = "https://api.railinfo.uk/stations";
+const RAILINFO_BOARD_URL = "https://api.railinfo.uk/boards";
+const OVERPASS_URLS = [
+  "https://overpass-api.de/api/interpreter",
+  "https://lz4.overpass-api.de/api/interpreter",
+  "https://overpass.kumi.systems/api/interpreter",
+];
 const WORKER_USER_AGENT = "SeclusaTransport-Worker/0.1 (+https://github.com)";
 const STALE_MAX_MS = 5 * 60 * 1000;
 const MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
+const MAX_BOARD_BYTES = 1 * 1024 * 1024;
+const MAX_PATHS_BYTES = 4 * 1024 * 1024;
+const MAX_PATH_FEATURES = 800;
+const MAX_PATH_COORDS = 400;
+const MAX_PATHS_BBOX_AREA = 0.08;
 const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
+const CRS_RE = /^[A-Za-z]{3}$/;
+
+const LOOKUP_WINDOW_MS = 60 * 1000;
+const LOOKUP_MAX_PER_WINDOW = 45;
 
 const encoder = new TextEncoder();
+
+export function formatBoardHhmm(raw) {
+  if (raw == null) return "";
+  const s = String(raw).trim();
+  if (s.length === 4 && /^\d{4}$/.test(s)) return `${s.slice(0, 2)}:${s.slice(2)}`;
+  if (s.includes("T") && s.length >= 16) return s.slice(11, 16);
+  return s;
+}
+
+export function boardStatusPlain(row) {
+  const cancelled = !!(
+    row &&
+    (row.cancelled || String(row.status || "").toLowerCase() === "cancelled")
+  );
+  if (cancelled || String(row.variation_status || "").toUpperCase() === "CANCELLED") {
+    return { text: "Cancelled", cancelled: true, lateMin: null };
+  }
+  let delayVal = null;
+  if (typeof row.variation_min === "number" && Number.isFinite(row.variation_min)) {
+    delayVal = Math.round(row.variation_min);
+  }
+  const varSt = String(row.variation_status || "").toUpperCase();
+  if (varSt === "ON_TIME" || delayVal === 0) {
+    return { text: "On time", cancelled: false, lateMin: 0 };
+  }
+  if (delayVal != null && delayVal > 0) {
+    return { text: `${delayVal} min late`, cancelled: false, lateMin: delayVal };
+  }
+  if (delayVal != null && delayVal < 0) {
+    return { text: `${Math.abs(delayVal)} min early`, cancelled: false, lateMin: delayVal };
+  }
+  const st = String(row.status || "").trim().replace(/_/g, " ");
+  if (st) {
+    return {
+      text: st.charAt(0).toUpperCase() + st.slice(1),
+      cancelled: false,
+      lateMin: delayVal,
+    };
+  }
+  return { text: "Scheduled", cancelled: false, lateMin: delayVal };
+}
+
+export function normalizeBoardPayload(payload, fallbackKind) {
+  if (payload && Array.isArray(payload.rows)) {
+    const kind =
+      payload.kind === "arrivals" ? "arrivals" : payload.kind === "bus" ? "bus" : "departures";
+    return {
+      crs: String(payload.crs || "").toUpperCase(),
+      name: String(payload.name || payload.crs || "").trim(),
+      kind,
+      date: String(payload.date || ""),
+      rows: payload.rows.slice(0, 40),
+      source: String(payload.source || "railinfo.uk"),
+    };
+  }
+  const data = payload && typeof payload === "object" ? payload : {};
+  const kind = fallbackKind === "arrivals" ? "arrivals" : "departures";
+  const raw = Array.isArray(data.departures)
+    ? data.departures
+    : Array.isArray(data[kind])
+      ? data[kind]
+      : [];
+  const rows = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") continue;
+    const st = boardStatusPlain(item);
+    let platform = item.live_platform;
+    if (platform == null || String(platform).trim() === "") platform = item.sched_platform;
+    const platformS =
+      platform != null && String(platform).trim() !== "" ? String(platform).trim() : null;
+    const timeS = formatBoardHhmm(item.public_dep || item.etd || item.eta);
+    rows.push({
+      id: String(
+        item.live_train_id || item.signalling_id || `${timeS}-${item.destination || ""}`
+      ),
+      time: timeS,
+      expected: formatBoardHhmm(item.etd || item.eta) || null,
+      platform: platformS,
+      destination: String(item.destination || "").trim() || null,
+      origin: String(item.origin || "").trim() || null,
+      operator: String(item.operator || "").trim() || null,
+      statusText: st.text,
+      cancelled: st.cancelled,
+      lateMin: st.lateMin,
+    });
+    if (rows.length >= 40) break;
+  }
+  return {
+    crs: String(data.crs || "").toUpperCase(),
+    name: String(data.name || data.crs || "").trim(),
+    kind,
+    date: String(data.date || ""),
+    rows,
+    source: "railinfo.uk",
+  };
+}
+
+const PATH_DESIGNATION_KIND = {
+  public_footpath: "footpath",
+  public_bridleway: "bridleway",
+  restricted_byway: "restricted_byway",
+  byway_open_to_all_traffic: "boat",
+};
+
+function pathCoordsFromGeometry(geom) {
+  if (!Array.isArray(geom)) return [];
+  const out = [];
+  for (const pt of geom) {
+    if (!pt || typeof pt !== "object") continue;
+    if (typeof pt.lat === "number" && typeof pt.lon === "number") {
+      out.push([pt.lat, pt.lon]);
+    }
+    if (out.length >= MAX_PATH_COORDS) break;
+  }
+  return out;
+}
+
+export function normalizeOverpassPaths(payload) {
+  const data = payload && typeof payload === "object" ? payload : {};
+  const elements = Array.isArray(data.elements) ? data.elements : [];
+  const out = [];
+  const seen = new Set();
+  for (const el of elements) {
+    if (!el || typeof el !== "object") continue;
+    const etype = String(el.type || "");
+    const tags = el.tags && typeof el.tags === "object" ? el.tags : {};
+    if (etype === "way") {
+      const des = String(tags.designation || "").trim().toLowerCase();
+      let kind = PATH_DESIGNATION_KIND[des] || null;
+      if (!kind && String(tags.highway || "").trim().toLowerCase() === "cycleway") {
+        kind = "cycleway";
+      }
+      if (!kind) continue;
+      const coords = pathCoordsFromGeometry(el.geometry);
+      if (coords.length < 2) continue;
+      const fid = `way-${el.id}`;
+      if (seen.has(fid)) continue;
+      seen.add(fid);
+      const name = String(tags.name || tags.ref || tags.prow_ref || "").trim();
+      out.push({
+        id: fid,
+        kind,
+        name: name || null,
+        network: null,
+        coords,
+      });
+    } else if (etype === "relation") {
+      const network = String(tags.network || "").trim().toLowerCase();
+      if (!["ncn", "rcn", "lcn"].includes(network)) continue;
+      const members = Array.isArray(el.members) ? el.members : [];
+      const name = String(tags.name || tags.ref || network.toUpperCase()).trim();
+      members.forEach((mem, mi) => {
+        if (!mem || mem.type !== "way") return;
+        const coords = pathCoordsFromGeometry(mem.geometry);
+        if (coords.length < 2) return;
+        const fid = `rel-${el.id}-way-${mem.ref != null ? mem.ref : mi}`;
+        if (seen.has(fid)) return;
+        seen.add(fid);
+        out.push({
+          id: fid,
+          kind: "cycle_route",
+          name: name || null,
+          network,
+          coords,
+        });
+      });
+    }
+    if (out.length >= MAX_PATH_FEATURES) break;
+  }
+  return out.slice(0, MAX_PATH_FEATURES);
+}
+
+function buildOverpassPathsQuery(south, west, north, east) {
+  const bbox = `${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}`;
+  return `
+[out:json][timeout:25];
+(
+  way["designation"="public_footpath"](${bbox});
+  way["designation"="public_bridleway"](${bbox});
+  way["designation"="restricted_byway"](${bbox});
+  way["designation"="byway_open_to_all_traffic"](${bbox});
+  way["highway"="cycleway"](${bbox});
+  relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox});
+);
+out geom;
+`.trim();
+}
 
 export function parseAllowedOrigins(raw) {
   if (!raw || typeof raw !== "string") return [];
@@ -119,13 +322,16 @@ function endpointKey(urlString) {
   return `${u.protocol}//${u.hostname}:${port}`;
 }
 
-export async function fetchChecked(fetchImpl, url, headers) {
+export async function fetchChecked(fetchImpl, url, headers, options = {}) {
   const originKey = endpointKey(url);
   let current = url;
+  const method = options.method === "POST" ? "POST" : "GET";
+  const body = method === "POST" ? options.body || null : null;
   for (let hop = 0; hop < 4; hop += 1) {
     const upstream = await fetchImpl(current, {
-      method: "GET",
+      method,
       headers,
+      body,
       redirect: "manual",
     });
     if (upstream.status >= 300 && upstream.status < 400) {
@@ -299,6 +505,28 @@ export function createWorkerHandler(deps = {}) {
   const AUTH_WINDOW_MS = 10 * 60 * 1000;
   const AUTH_MAX_FAILS = 30;
   const authFails = new Map();
+  const lookupHits = new Map();
+
+  function pruneHitMap(map, key, nowMs, windowMs) {
+    const recent = (map.get(key) || []).filter((t) => nowMs - t < windowMs);
+    if (recent.length) map.set(key, recent);
+    else map.delete(key);
+    return recent;
+  }
+
+  function lookupBlocked(key, nowMs) {
+    const recent = pruneHitMap(lookupHits, key, nowMs, LOOKUP_WINDOW_MS);
+    return recent.length >= LOOKUP_MAX_PER_WINDOW;
+  }
+
+  function noteLookup(key, nowMs) {
+    if (lookupHits.size > 500) {
+      for (const [k] of lookupHits) pruneHitMap(lookupHits, k, nowMs, LOOKUP_WINDOW_MS);
+    }
+    const recent = pruneHitMap(lookupHits, key, nowMs, LOOKUP_WINDOW_MS);
+    recent.push(nowMs);
+    lookupHits.set(key, recent);
+  }
 
   function clientKey(request) {
     return (request.headers.get("CF-Connecting-IP") || "unknown").slice(0, 64);
@@ -416,6 +644,178 @@ export function createWorkerHandler(deps = {}) {
       if (result.stale) respHeaders["X-Seclusa-Stale"] = "1";
       if (result.notice) respHeaders["X-Seclusa-Notice"] = headerSafe(result.notice);
       return new Response(result.body, { status: 200, headers: respHeaders });
+    }
+
+    const lookupPath =
+      url.pathname === "/api/stations" ||
+      url.pathname === "/api/paths" ||
+      /^\/api\/boards\/[A-Za-z]{3}\/(departures|arrivals)$/.test(url.pathname);
+    if (lookupPath) {
+      const lk = clientKey(request);
+      if (lookupBlocked(lk, nowFn())) {
+        return jsonResponse(
+          { ok: false, error: "Too many requests" },
+          429,
+          { ...cors, "Retry-After": "1" }
+        );
+      }
+      noteLookup(lk, nowFn());
+    }
+
+    if (url.pathname === "/api/stations") {
+      const q = (url.searchParams.get("q") || "").trim();
+      if (q.length < 2) return jsonResponse({ stations: [] }, 200, cors);
+      if (q.length > 80) return jsonResponse({ ok: false, error: "Query too long" }, 400, cors);
+      try {
+        const upstream = await fetchChecked(
+          fetchImpl,
+          `${RAILINFO_STATIONS_URL}?q=${encodeURIComponent(q)}`,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch (err) {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        const rows = Array.isArray(parsed) ? parsed : [];
+        const stations = [];
+        const seen = new Set();
+        for (const item of rows) {
+          if (!item || typeof item !== "object") continue;
+          const crs = String(item.crs || "").trim().toUpperCase();
+          if (!CRS_RE.test(crs) || seen.has(crs)) continue;
+          seen.add(crs);
+          stations.push({
+            crs,
+            name: String(item.description || item.name || crs).trim(),
+            kind: String(item.kind || "rail"),
+            tiploc: item.tiploc ? String(item.tiploc) : null,
+          });
+          if (stations.length >= 20) break;
+        }
+        return jsonResponse({ stations }, 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Station search failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    const boardMatch = url.pathname.match(/^\/api\/boards\/([A-Za-z]{3})\/(departures|arrivals)$/);
+    if (boardMatch) {
+      const crs = boardMatch[1].toUpperCase();
+      const kind = boardMatch[2];
+      const limit = clampInt(url.searchParams.get("limit"), 20, 1, 40);
+      try {
+        const upstream = await fetchChecked(
+          fetchImpl,
+          `${RAILINFO_BOARD_URL}/${crs}/${kind}?limit=${limit}`,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        const board = normalizeBoardPayload(parsed, kind);
+        return jsonResponse(board, 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Board lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    if (url.pathname === "/api/paths") {
+      const south = Number(url.searchParams.get("south"));
+      const west = Number(url.searchParams.get("west"));
+      const north = Number(url.searchParams.get("north"));
+      const east = Number(url.searchParams.get("east"));
+      if (
+        ![south, west, north, east].every((n) => Number.isFinite(n)) ||
+        !(south < north && west < east) ||
+        south < -90 ||
+        north > 90 ||
+        west < -180 ||
+        east > 180
+      ) {
+        return jsonResponse({ ok: false, error: "Invalid bbox" }, 400, cors);
+      }
+      const area = (north - south) * (east - west);
+      if (area <= 0 || area > MAX_PATHS_BBOX_AREA) {
+        return jsonResponse({ ok: false, error: "Zoom in closer to load paths" }, 400, cors);
+      }
+      try {
+        const query = buildOverpassPathsQuery(south, west, north, east);
+        let responseBody = null;
+        let lastStatus = 0;
+        const formBody = `data=${encodeURIComponent(query)}`;
+        for (const base of OVERPASS_URLS) {
+          try {
+            const upstream = await fetchChecked(
+              fetchImpl,
+              base,
+              {
+                "User-Agent": WORKER_USER_AGENT,
+                Accept: "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              { method: "POST", body: formBody }
+            );
+            lastStatus = upstream.status;
+            if (!upstream.ok) continue;
+            const text = await upstream.text();
+            if (text.length > MAX_PATHS_BYTES) {
+              return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+            }
+            responseBody = text;
+            break;
+          } catch {
+            continue;
+          }
+        }
+        if (responseBody == null) {
+          return jsonResponse(
+            { ok: false, error: lastStatus ? `Upstream returned HTTP ${lastStatus}` : "Overpass unavailable" },
+            502,
+            cors
+          );
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(responseBody);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        const features = normalizeOverpassPaths(parsed);
+        return jsonResponse(
+          {
+            features,
+            source: "OpenStreetMap via Overpass",
+            licence: "ODbL 1.0",
+            count: features.length,
+          },
+          200,
+          cors
+        );
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Paths lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
     }
 
     return jsonResponse({ ok: false, error: "Not found" }, 404, cors);

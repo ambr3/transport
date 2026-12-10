@@ -9,12 +9,13 @@
 (function () {
   "use strict";
 
-  var KEY_DATA = "seclusa.transport.data";
   var KEY_RECENTS = "seclusa.transport.recents";
   var KEY_PASSPHRASE = "seclusa.transport.passphrase";
   var KEY_VIEW = "seclusa.transport.view";
-  var KEY_SETTINGS = "seclusa.settings";
+  var KEY_SETTINGS = "seclusa.transport.settings";
+  var KEY_SETTINGS_LEGACY = "seclusa.settings";
   var KEY_THEME = "ssc.pref_key_night_mode";
+  var CACHE_PREFIX = "seclusa-transport-";
 
   var memory = Object.create(null);
 
@@ -107,8 +108,24 @@
   }
 
   function getSettings() {
+    var rawExisting = readRaw(KEY_SETTINGS);
     var stored = readJSON(KEY_SETTINGS, {});
     if (!stored || typeof stored !== "object") stored = {};
+    var changed = false;
+    if (rawExisting === null) {
+      var shared = readJSON(KEY_SETTINGS_LEGACY, null);
+      if (shared && typeof shared === "object") {
+        var allowed = ["theme", "background", "bgCustom"];
+        for (var j = 0; j < allowed.length; j++) {
+          var ak = allowed[j];
+          if (shared[ak] != null && shared[ak] !== "") {
+            stored[ak] = shared[ak];
+            changed = true;
+          }
+        }
+      }
+    }
+    if (changed) writeJSON(KEY_SETTINGS, stored);
     return {
       theme: stored.theme === "light" || stored.theme === "dark" ? stored.theme : "system",
       background: normalizeBackground(stored.background),
@@ -150,17 +167,7 @@
     return value;
   }
 
-  // --------------------------------------------------------- data & recents
-
-  function getData() {
-    var value = readJSON(KEY_DATA, {});
-    return value && typeof value === "object" ? value : {};
-  }
-
-  function setData(value) {
-    writeJSON(KEY_DATA, value);
-    return value;
-  }
+  // ------------------------------------------------------------- recents
 
   function getRecents() {
     var value = readJSON(KEY_RECENTS, []);
@@ -233,17 +240,43 @@
     return next;
   }
 
-  /** Removes this app's saved data. Shared Seclusa theme settings stay. */
+  function cacheApi() {
+    try {
+      if (typeof caches !== "undefined" && caches && caches.keys) return caches;
+    } catch (err) {
+      /* Fall through. */
+    }
+    try {
+      if (typeof window !== "undefined" && window.caches && window.caches.keys) return window.caches;
+    } catch (err) {
+      /* Fall through. */
+    }
+    return null;
+  }
+
+  function clearAppCaches() {
+    var api = cacheApi();
+    if (!api) return Promise.resolve();
+    return api.keys().then(function (keys) {
+      return Promise.all(
+        keys
+          .filter(function (key) { return key.indexOf(CACHE_PREFIX) === 0; })
+          .map(function (key) { return api.delete(key); })
+      );
+    }).catch(function () {});
+  }
+
+  /** Removes this app's saved data. Shared Seclusa theme keys stay. */
   function clearAll() {
-    removeRaw(KEY_DATA);
+    removeRaw("seclusa.transport.data");
     removeRaw(KEY_RECENTS);
     removeRaw(KEY_PASSPHRASE);
     removeRaw(KEY_VIEW);
+    removeRaw(KEY_SETTINGS);
+    clearAppCaches();
   }
 
   window.Store = {
-    getData: getData,
-    setData: setData,
     getRecents: getRecents,
     setRecents: setRecents,
     clearRecents: clearRecents,
@@ -252,11 +285,10 @@
     clearPassphrase: clearPassphrase,
     getMapView: readMapView,
     setMapView: writeMapView,
+    getSettings: getSettings,
+    setSettings: setSettings,
     getTheme: getTheme,
     setTheme: setTheme,
-    clearAll: clearAll,
-    isPersistent: function () {
-      return !!store;
-    }
+    clearAll: clearAll
   };
 })();

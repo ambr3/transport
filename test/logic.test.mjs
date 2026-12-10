@@ -41,11 +41,9 @@ test("system theme follows the OS preference", () => {
 
 test("store falls back cleanly when localStorage is blocked", () => {
   const { Store } = load("store.js", { localStorage: null });
-  assert.equal(Store.isPersistent(), false);
-  Store.setData({ hello: "world" });
-  assert.deepEqual(Store.getData(), { hello: "world" });
   Store.setRecents([{ id: "a", label: "London", usedAt: 1000 }]);
   assert.equal(Store.getRecents().length, 1);
+  assert.deepEqual(Store.getRecents()[0].label, "London");
 });
 
 test("corrupt JSON is dropped instead of crashing", () => {
@@ -56,19 +54,38 @@ test("corrupt JSON is dropped instead of crashing", () => {
     removeItem(k) { delete this._v[k]; },
   };
   const { Store } = load("store.js", { localStorage: storage });
-  storage.setItem("seclusa.transport.data", "{broken");
   storage.setItem("seclusa.transport.recents", "[broken");
-  assert.deepEqual(Store.getData(), {});
   assert.deepEqual(Store.getRecents(), []);
 });
 
-test("clearAll removes only this app's keys and preserves foreign keys", () => {
+test("settings migrate once from legacy seclusa.settings without deleting it", () => {
+  const storage = {
+    _v: {
+      "seclusa.settings": JSON.stringify({ theme: "dark", background: "blue", bgCustom: "#112233", otherApp: 1 }),
+    },
+    getItem(k) { return k in this._v ? this._v[k] : null; },
+    setItem(k, v) { this._v[k] = String(v); },
+    removeItem(k) { delete this._v[k]; },
+  };
+  const { Store } = load("store.js", { localStorage: storage });
+  assert.deepEqual(Store.getSettings(), {
+    theme: "dark",
+    background: "blue",
+    bgCustom: "#112233",
+  });
+  assert.ok(storage.getItem("seclusa.transport.settings"));
+  assert.equal(JSON.parse(storage.getItem("seclusa.settings")).otherApp, 1);
+});
+
+test("clearAll removes only this app's keys and preserves foreign keys", async () => {
+  const deletedCaches = [];
   const storage = {
     _v: {
       "seclusa.transport.data": "{}",
       "seclusa.transport.recents": "[]",
       "seclusa.transport.passphrase": "family-secret",
       "seclusa.transport.view": "{\"lat\":51.5,\"lon\":-0.12,\"zoom\":11}",
+      "seclusa.transport.settings": "{}",
       "seclusa.settings": "{}",
       "somebody.elses.key": "keep me",
     },
@@ -76,17 +93,24 @@ test("clearAll removes only this app's keys and preserves foreign keys", () => {
     setItem(k, v) { this._v[k] = String(v); },
     removeItem(k) { delete this._v[k]; },
   };
-  const { Store } = load("store.js", { localStorage: storage });
+  const cacheMock = {
+    keys: async () => ["seclusa-transport-v0.2.6", "seclusaweather-v0.9.18"],
+    delete: async (k) => { deletedCaches.push(k); return true; },
+  };
+  const { Store } = load("store.js", { localStorage: storage, caches: cacheMock });
   assert.equal(Store.getPassphrase(), "family-secret");
   Store.setPassphrase("  next-pass  ");
   assert.equal(Store.getPassphrase(), "next-pass");
   Store.clearAll();
+  await new Promise((resolve) => setTimeout(resolve, 0));
   assert.equal(storage.getItem("seclusa.transport.data"), null);
   assert.equal(storage.getItem("seclusa.transport.recents"), null);
   assert.equal(storage.getItem("seclusa.transport.passphrase"), null);
   assert.equal(storage.getItem("seclusa.transport.view"), null);
+  assert.equal(storage.getItem("seclusa.transport.settings"), null);
   assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
+  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.6"]);
 });
 
 test("map view is remembered and junk is ignored", () => {
@@ -224,6 +248,113 @@ test("client-side feed parsers normalize adsb.lol, railinfo.uk, and bustimes.org
     buses[0].id
   );
   assert.equal(pinned.vehicles[pinned.vehicles.length - 1].id, buses[0].id);
+});
+
+/* ------------------------------------------------------------------ boards */
+
+const { TransportBoards } = load("boards.js");
+const { TransportPaths } = load("paths.js");
+
+test("board normalizers parse railinfo stations/boards and bustimes stops/times", () => {
+  const stations = TransportBoards.normalizeStations([
+    { crs: "uck", description: "Uckfield", kind: "rail" },
+    { crs: "UCK", description: "Uckfield dup" },
+  ]);
+  assert.equal(stations.length, 1);
+  assert.equal(stations[0].crs, "UCK");
+  assert.equal(stations[0].name, "Uckfield");
+
+  const board = TransportBoards.normalizeBoard({
+    crs: "UCK",
+    name: "Uckfield",
+    departures: [
+      {
+        public_dep: "1233",
+        destination: "London Bridge",
+        live_platform: "1",
+        operator: "Southern",
+        cancelled: false,
+        variation_status: "ON_TIME",
+        variation_min: 0,
+        live_train_id: "T1",
+      },
+      {
+        public_dep: "1333",
+        destination: "Central",
+        cancelled: true,
+        status: "cancelled",
+        live_train_id: "T2",
+      },
+    ],
+  }, "departures");
+  assert.equal(board.rows.length, 2);
+  assert.equal(board.rows[0].time, "12:33");
+  assert.equal(TransportBoards.validateAtco("1400XX1"), "1400XX1");
+  assert.equal(TransportBoards.validateAtco("bad/id"), null);
+  assert.equal(TransportBoards.validateAtco("../escape"), null);
+
+  assert.equal(board.rows[0].platform, "1");
+  assert.equal(board.rows[0].statusText, "On time");
+  assert.equal(board.rows[1].cancelled, true);
+
+  const stops = TransportBoards.normalizeBusStops({
+    type: "FeatureCollection",
+    features: [
+      {
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [-0.1, 51.0] },
+        properties: { name: "Uckfield, High Street", url: "/stops/1400XX1", services: ["31"] },
+      },
+    ],
+  });
+  assert.equal(stops[0].atco, "1400XX1");
+  assert.equal(stops[0].lat, 51.0);
+
+  const times = TransportBoards.normalizeBusTimes({
+    times: [
+      {
+        id: 1,
+        service: { line_name: "31", operators: [{ name: "Compass" }] },
+        destination: { name: "Haywards Heath" },
+        aimed_departure_time: "2026-12-10T12:45:00Z",
+      },
+    ],
+  }, "1400XX1", "Uckfield, High Street");
+  assert.equal(times.kind, "bus");
+  assert.equal(times.rows[0].line, "31");
+  assert.equal(times.rows[0].time, "12:45");
+});
+
+test("path normalizer and zoom gate accept PRoW and cycle features", () => {
+  const features = TransportPaths.normalizeFeatures({
+    features: [
+      {
+        id: "way-1",
+        kind: "bridleway",
+        name: "Lane",
+        coords: [[50.97, 0.09], [50.98, 0.1]],
+      },
+      {
+        id: "rel-1",
+        kind: "cycle_route",
+        network: "ncn",
+        name: "NCN 21",
+        coords: [[50.96, 0.09], [50.961, 0.091]],
+      },
+      { id: "bad", kind: "mystery", coords: [[1, 2], [3, 4]] },
+    ],
+  });
+  assert.equal(features.length, 2);
+  assert.equal(features[0].kind, "bridleway");
+  assert.equal(features[1].network, "ncn");
+  assert.equal(
+    TransportPaths.canFetch(11, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    false
+  );
+  assert.equal(
+    TransportPaths.canFetch(13, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    true
+  );
 });
 
 /* -------------------------------------------------------------------- geo */
@@ -424,6 +555,7 @@ test("HTML has no inline styles or inline scripts and SW uses app-specific prefi
   const sw = readFileSync(join(appRoot, "sw.js"), "utf8");
   assert.equal(sw.includes("seclusa-myapp-"), false, "sw.js must not leave the template CACHE_PREFIX");
   assert.ok(sw.includes("seclusa-transport-"));
+  assert.ok(sw.includes("inScope"), "sw.js must gate fetch on registration scope");
 });
 
 test("PWA manifest, service worker precache, and home screen icons are complete", () => {

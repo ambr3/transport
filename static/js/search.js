@@ -8,6 +8,14 @@
   var MODES = ["plane", "bus", "train"];
   var RECENT_TTL_MS = 3 * 24 * 60 * 60 * 1000; // 3 days, matching PLAN.md & Weather
   var MAX_RECENTS = 10;
+  var ATCO_RE = /^[A-Za-z0-9:_-]{1,64}$/;
+
+  function trimAtco(raw) {
+    if (typeof raw !== "string") return null;
+    var clean = raw.trim();
+    if (!ATCO_RE.test(clean) || clean.indexOf("..") !== -1 || clean.indexOf("/") !== -1) return null;
+    return clean;
+  }
 
   // Local UK places, stations, and airports so typed place search works on-device
   // with zero external geocoding calls and zero GPS permission.
@@ -50,6 +58,7 @@
     { id: "place-aberdeen", name: "Aberdeen", kind: "City", region: "Scotland", code: "ABZ", lat: 57.1497, lon: -2.0943, zoom: 11 },
     { id: "place-york", name: "York", kind: "Station", region: "North Yorkshire", code: "YRK", lat: 53.9583, lon: -1.0932, zoom: 12 },
     { id: "place-brighton", name: "Brighton", kind: "City", region: "East Sussex", code: "BTN", lat: 50.8225, lon: -0.1372, zoom: 12 },
+    { id: "place-uckfield", name: "Uckfield", kind: "Town", region: "East Sussex", code: "UCK", lat: 50.9681, lon: 0.0963, zoom: 14 },
     { id: "place-southampton", name: "Southampton", kind: "City", region: "Hampshire", code: "SOU", lat: 50.9097, lon: -1.4044, zoom: 12 },
     { id: "place-oxford", name: "Oxford", kind: "City", region: "Oxfordshire", code: "OXF", lat: 51.7520, lon: -1.2577, zoom: 12 },
     { id: "place-cambridge", name: "Cambridge", kind: "City", region: "Cambridgeshire", code: "CBG", lat: 52.2053, lon: 0.1218, zoom: 12 },
@@ -217,9 +226,12 @@
       var key = String(item.kind || "query") + ":" + normalizeText(item.id || item.label || item.query);
       if (!key || seen[key]) continue;
       seen[key] = true;
+      var kind = item.kind === "vehicle" || item.kind === "place" || item.kind === "station" || item.kind === "bus_stop"
+        ? item.kind
+        : "query";
       fresh.push({
         id: String(item.id || key).slice(0, 160),
-        kind: item.kind === "vehicle" || item.kind === "place" ? item.kind : "query",
+        kind: kind,
         mode: item.mode === "plane" || item.mode === "bus" || item.mode === "train" ? item.mode : null,
         label: String(item.label || item.query || "").slice(0, 120),
         meta: String(item.meta || "").slice(0, 120),
@@ -227,6 +239,9 @@
         lat: typeof item.lat === "number" && Number.isFinite(item.lat) ? item.lat : null,
         lon: typeof item.lon === "number" && Number.isFinite(item.lon) ? item.lon : null,
         zoom: typeof item.zoom === "number" && Number.isFinite(item.zoom) ? item.zoom : null,
+        crs: typeof item.crs === "string" ? String(item.crs).slice(0, 8) : null,
+        atco: trimAtco(item.atco),
+        name: item.name ? String(item.name).slice(0, 120) : null,
         usedAt: usedAt
       });
     }
@@ -247,6 +262,9 @@
       lat: typeof entry.lat === "number" ? entry.lat : null,
       lon: typeof entry.lon === "number" ? entry.lon : null,
       zoom: typeof entry.zoom === "number" ? entry.zoom : null,
+      crs: entry.crs || null,
+      atco: entry.atco || null,
+      name: entry.name || entry.label || null,
       usedAt: now
     };
     var merged = [nextEntry].concat(Array.isArray(list) ? list : []);

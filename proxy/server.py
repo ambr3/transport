@@ -35,6 +35,8 @@ if __package__ in (None, ""):
         parse_bbox,
         parse_modes,
     )
+    from proxy.boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from proxy.paths import fetch_paths
     from proxy.tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
     from proxy.upstream import validate_upstream_url
 else:
@@ -49,6 +51,8 @@ else:
         parse_bbox,
         parse_modes,
     )
+    from .boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from .paths import fetch_paths
     from .tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
     from .upstream import validate_upstream_url
 
@@ -68,13 +72,15 @@ ALLOWED_STATIC_ROOT_FILES = {
 ALLOWED_STATIC_DIRS = {"static"}
 
 TILE_PATH_RE = re.compile(r"^/tiles/(\d{1,2})/(\d{1,7})/(\d{1,7})\.png$")
+BOARD_PATH_RE = re.compile(r"^/api/boards/([A-Za-z]{3})/(departures|arrivals)$")
+BUS_TIMES_PATH_RE = re.compile(r"^/api/bus-stop/([A-Za-z0-9:_-]{1,64})/times$")
 
 CSP_HEADER = (
     "default-src 'self'; "
     "script-src 'self'; "
     "style-src 'self'; "
     "img-src 'self' data:; "
-    "font-src 'self'; "
+    "font-src 'none'; "
     "connect-src 'self'; "
     "media-src 'self'; "
     "object-src 'none'; "
@@ -300,7 +306,21 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/health":
             self._handle_health(head_only=head_only)
             return
-        if path in ("/api/vehicles", "/api/search") and not self.server.api_limiter.allow(path):
+        board_match = BOARD_PATH_RE.match(path)
+        bus_times_match = BUS_TIMES_PATH_RE.match(path)
+        limited_paths = (
+            "/api/vehicles",
+            "/api/search",
+            "/api/stations",
+            "/api/bus-stops",
+            "/api/paths",
+        )
+        rate_key = path
+        if board_match:
+            rate_key = "/api/boards"
+        elif bus_times_match:
+            rate_key = "/api/bus-stop/times"
+        if (path in limited_paths or board_match or bus_times_match) and not self.server.api_limiter.allow(rate_key):
             self._send_json(
                 HTTPStatus.TOO_MANY_REQUESTS,
                 {"error": "Too many requests"},
@@ -313,6 +333,21 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/search":
             self._handle_search(parsed.query, head_only=head_only)
+            return
+        if path == "/api/stations":
+            self._handle_stations(parsed.query, head_only=head_only)
+            return
+        if board_match:
+            self._handle_board(board_match.group(1), board_match.group(2), parsed.query, head_only=head_only)
+            return
+        if path == "/api/bus-stops":
+            self._handle_bus_stops(parsed.query, head_only=head_only)
+            return
+        if bus_times_match:
+            self._handle_bus_times(bus_times_match.group(1), parsed.query, head_only=head_only)
+            return
+        if path == "/api/paths":
+            self._handle_paths(parsed.query, head_only=head_only)
             return
         if path.startswith("/tiles/"):
             self._handle_tile(path, head_only=head_only)
@@ -434,6 +469,103 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             },
             head_only=head_only,
         )
+
+    def _handle_stations(self, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        q = params.get("q", [""])[0].strip()
+        try:
+            stations = search_stations(q)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Station search failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, {"stations": stations}, head_only=head_only)
+
+    def _handle_board(self, crs: str, kind: str, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        try:
+            limit = int(params.get("limit", ["20"])[0])
+        except ValueError:
+            limit = 20
+        try:
+            board = fetch_board(crs, kind, limit=limit)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Board lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, board, head_only=head_only)
+
+    def _handle_bus_stops(self, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        try:
+            west = float(params.get("west", [""])[0])
+            south = float(params.get("south", [""])[0])
+            east = float(params.get("east", [""])[0])
+            north = float(params.get("north", [""])[0])
+            stops = fetch_bus_stops(west, south, east, north)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Bus stop lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, {"stops": stops}, head_only=head_only)
+
+    def _handle_bus_times(self, atco: str, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        stop_name = params.get("name", [""])[0].strip()
+        if len(stop_name) > 120:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Stop name too long"}, head_only=head_only)
+            return
+        try:
+            board = fetch_bus_times(atco, stop_name=stop_name)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Bus times lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, board, head_only=head_only)
+
+    def _handle_paths(self, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        try:
+            south = float(params.get("south", [""])[0])
+            west = float(params.get("west", [""])[0])
+            north = float(params.get("north", [""])[0])
+            east = float(params.get("east", [""])[0])
+            payload = fetch_paths(south, west, north, east)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Paths lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload, head_only=head_only)
 
     def _handle_tile(self, path: str, *, head_only: bool) -> None:
         match = TILE_PATH_RE.match(path)

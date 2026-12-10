@@ -1,28 +1,64 @@
 # Seclusa Transport
 
-A live map of UK planes, buses, and trains for your phone or computer.
+A map of planes, buses, trains, paths, and cycle routes in the UK.
 
-- Search from a built-in list of UK towns, stations, and airports, then switch Planes, Buses, or Trains on when you want to see them.
-- Made for friends and family: the web version asks for a shared passphrase before anything loads.
-- Never asks for your GPS location, with no accounts and no adverts.
-- Train positions are estimates, not live GPS — always check station boards before travelling, and never use this app for navigation.
-- Open: https://ambr3.github.io/transport/
+https://ambr3.github.io/transport/
 
-## Licence
+Type a place name. The app does not use where you are standing. Turn a button on only when you want that thing. It asks you first before it looks up a named station or bus stop.
 
-GPL-3.0. See [LICENSE.txt](LICENSE.txt).
+## Privacy
 
-Live map and transport data come from external open services under their own licences:
+Nothing is looked up until you tap a button.
 
-- **Maps:** © OpenStreetMap contributors ([openstreetmap.org/copyright](https://www.openstreetmap.org/copyright)), Open Database Licence 1.0.
-- **Planes:** adsb.lol contributors, Open Database Licence 1.0 (not for navigation).
-- **Buses:** bustimes.org / UK Department for Transport Bus Open Data Service, Open Government Licence v3.0.
-- **Trains:** railinfo.uk, powered by National Rail Enquiries (Rail Delivery Group), Open Government Licence v3.0.
+No account. No adverts. No tracking.
 
-## Disclaimer
+The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
 
-These projects are built by a hobbyist with AI coding tools, mainly Cursor. I review the code as well as I can, but I'm not a professional software developer, and the code has not been independently security audited.
+## Where it comes from
 
-The phone site is a static page. Planes and trains on the phone go through a small Cloudflare helper. Buses on the phone come straight from bustimes.org. On a computer, a local helper on this machine does the feeds instead. Even so, use them at your own risk. I'd avoid relying on them for anything that handles sensitive data or needs strong security.
+- **Map and paths** — OpenStreetMap. They can see which part of the map you are looking at.
+- **Planes** — adsb.lol. A wide picture of planes over the UK, not the town name on your screen. Not for flying.
+- **Buses and bus stops** — bustimes.org, using UK government bus data. They can see the area on the map, and the stop if you ask for times.
+- **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. Check the real board.
 
-The code is open source, so anyone is welcome to read, improve, or fix it. If you spot a security issue or a bug, please open an issue or a pull request.
+## Credits, in the words they ask for
+
+**OpenStreetMap** (map pictures, paths, and cycle routes). Their [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) and [tile policy](https://operations.osmfoundation.org/policies/tiles/) ask for this, with a link to the licence page:
+
+© OpenStreetMap contributors  
+https://www.openstreetmap.org/copyright
+
+**adsb.lol** (planes). Their API page says the data is under the Open Database Licence 1.0. They do not give a different sentence. That licence asks for a notice that the data came from them and is under that licence:
+
+Aircraft positions were obtained from adsb.lol and are available under the Open Database Licence: https://opendatacommons.org/licenses/odbl/1-0/
+
+**UK public bus data.** The [Open Government Licence v3.0](https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/) asks for this line when the publisher does not give another one:
+
+Contains public sector information licensed under the Open Government Licence v3.0.
+
+The [bus open data rules](https://www.legislation.gov.uk/uksi/2020/749/regulation/16/made) also ask for these words in the app:
+
+The information has been taken from the bus open data digital service internet site.  
+While the Secretary of State strives to preserve the integrity and quality of information on the bus open data digital service internet site, the Secretary of State cannot warrant the accuracy or quality of the information on the site.  
+This app does not have the endorsement, affiliation, support or approval of the Secretary of State.
+
+bustimes.org does not ask for its own credit line. On its [data page](https://bustimes.org/data) it passes on this Greater Manchester line, so it is included here:
+
+Contains Transport for Greater Manchester data. Contains OS data © Crown copyright and database right 2025. © OpenStreetMap contributors
+
+**National Rail Enquiries** (trains and station boards, via railinfo.uk). Their developer guidelines, section 4, ask for a link to National Rail and these words. On a mixed map this page is the attribution page. On a station board the same words are shown next to the times:
+
+Powered by National Rail Enquiries  
+https://www.nationalrail.co.uk/
+
+Network Rail’s feeds use the Open Government Licence line above. They also say this app must not be called official, and must not use their logo.
+
+This app’s own code is free to read and share ([GPL-3.0](LICENSE.txt)).
+
+## Please remember
+
+Do not use this app to find your way. It is not an official service. The information can be wrong or late. Check the real screen and the real signs.
+
+One shared password can sit in front of the page for now. Anyone you give that password to can open the app. It is not a private login of your own. If the password is taken off later, the page opens straight away for anyone who visits it.
+
+Built as a hobby. Not professionally checked. Use it at your own risk.

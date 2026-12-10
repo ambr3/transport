@@ -51,10 +51,18 @@ def read_url(
     timeout: float,
     max_bytes: int,
     max_hops: int = 3,
+    allowed_redirect_hosts: set[str] | frozenset[str] | None = None,
 ) -> bytes:
-    """GET url. A redirect is followed only when it stays on the same scheme, host, and port."""
+    """GET url. A redirect is followed only when it stays on the same scheme+host+port,
+    or lands on an explicitly allowed sibling host (same scheme) from allowed_redirect_hosts.
+    """
     current = validate_upstream_url(url)
     origin = _endpoint_key(current)
+    extra_hosts = {
+        h.lower().strip("[]")
+        for h in (allowed_redirect_hosts or ())
+        if isinstance(h, str) and h.strip()
+    }
     opener = urllib.request.build_opener(_NoAutoRedirect)
     for hop in range(max_hops + 1):
         req = urllib.request.Request(current, headers=headers, method="GET")
@@ -70,8 +78,11 @@ def read_url(
                 if not loc:
                     raise ValueError("Upstream redirect had no Location")
                 nxt = validate_upstream_url(urllib.parse.urljoin(current, loc))
-                if _endpoint_key(nxt) != origin:
-                    raise ValueError("Upstream redirect left the allowed host")
+                nxt_key = _endpoint_key(nxt)
+                if nxt_key != origin:
+                    same_scheme = nxt_key[0] == origin[0]
+                    if not (same_scheme and nxt_key[1] in extra_hosts):
+                        raise ValueError("Upstream redirect left the allowed host")
                 current = nxt
                 continue
             finally:

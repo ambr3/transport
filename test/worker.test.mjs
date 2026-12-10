@@ -111,6 +111,114 @@ test("worker blocks disallowed origins on preflight and GET without echoing CORS
   assert.equal(upstreamCalls, 0);
 });
 
+test("/api/paths requires passphrase and returns normalized Overpass features", async () => {
+  const { normalizeOverpassPaths } = await import("../worker/worker.js");
+  const features = normalizeOverpassPaths({
+    elements: [
+      {
+        type: "way",
+        id: 1,
+        tags: { designation: "public_footpath" },
+        geometry: [{ lat: 50.97, lon: 0.09 }, { lat: 50.98, lon: 0.1 }],
+      },
+    ],
+  });
+  assert.equal(features[0].kind, "footpath");
+
+  let calls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "way",
+              id: 2,
+              tags: { highway: "cycleway" },
+              geometry: [{ lat: 50.97, lon: 0.09 }, { lat: 50.971, lon: 0.091 }],
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+
+  const denied = await handler(
+    new Request("https://worker.example.workers.dev/api/paths?south=50.95&west=0.08&north=51&east=0.12", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong" },
+    }),
+    ENV
+  );
+  assert.equal(denied.status, 401);
+  assert.equal(calls, 0);
+
+  const ok = await handler(
+    new Request("https://worker.example.workers.dev/api/paths?south=50.95&west=0.08&north=51&east=0.12", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.features[0].kind, "cycleway");
+  assert.equal(calls, 1);
+});
+
+test("/api/stations and boards require passphrase and forward to railinfo", async () => {
+  const calls = [];
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls.push(url);
+      if (String(url).includes("/stations")) {
+        return new Response(JSON.stringify([{ crs: "UCK", description: "Uckfield", kind: "rail" }]), {
+          status: 200,
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          crs: "UCK",
+          name: "Uckfield",
+          departures: [{ public_dep: "1233", destination: "London Bridge", cancelled: false }],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+
+  const denied = await handler(
+    new Request("https://worker.example.workers.dev/api/stations?q=uckfield", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong" },
+    }),
+    ENV
+  );
+  assert.equal(denied.status, 401);
+  assert.equal(calls.length, 0);
+
+  const stations = await handler(
+    new Request("https://worker.example.workers.dev/api/stations?q=uckfield", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(stations.status, 200);
+  const stationBody = await stations.json();
+  assert.equal(stationBody.stations[0].crs, "UCK");
+
+  const board = await handler(
+    new Request("https://worker.example.workers.dev/api/boards/UCK/departures?limit=5", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(board.status, 200);
+  const boardBody = await board.json();
+  assert.ok(Array.isArray(boardBody.rows));
+  assert.equal(boardBody.rows[0].destination, "London Bridge");
+  assert.ok(calls.some((u) => String(u).includes("/boards/UCK/departures")));
+});
+
 test("/api/auth verifies passphrase with zero upstream fetches", async () => {
   let upstreamCalls = 0;
   const handler = createWorkerHandler({

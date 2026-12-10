@@ -45,6 +45,7 @@
     var dpr = 1;
 
     var vehicles = [];
+    var pathFeatures = [];
     var selectedId = null;
     var hoveredId = null;
     var hoveredCluster = null;
@@ -541,9 +542,44 @@
       return items;
     }
 
+    function pathStroke(kind) {
+      var Paths = root.TransportPaths;
+      if (Paths && Paths.KIND_COLOURS && Paths.KIND_COLOURS[kind]) return Paths.KIND_COLOURS[kind];
+      return "#94a3b8";
+    }
+
+    function drawPaths() {
+      if (!pathFeatures.length) return;
+      for (var i = 0; i < pathFeatures.length; i++) {
+        var f = pathFeatures[i];
+        if (!f || !Array.isArray(f.coords) || f.coords.length < 2) continue;
+        var thick = f.kind === "cycle_route" ? 3.2 : 2.2;
+        vehCtx.beginPath();
+        var started = false;
+        for (var j = 0; j < f.coords.length; j++) {
+          var pt = f.coords[j];
+          var scr = Geo.latLonToScreen(pt[0], pt[1], view, width, height);
+          if (!started) {
+            vehCtx.moveTo(scr.x, scr.y);
+            started = true;
+          } else {
+            vehCtx.lineTo(scr.x, scr.y);
+          }
+        }
+        vehCtx.strokeStyle = pathStroke(f.kind);
+        vehCtx.lineWidth = thick;
+        vehCtx.lineJoin = "round";
+        vehCtx.lineCap = "round";
+        vehCtx.globalAlpha = 0.88;
+        vehCtx.stroke();
+        vehCtx.globalAlpha = 1;
+      }
+    }
+
     function drawVehicles() {
       vehCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vehCtx.clearRect(0, 0, width, height);
+      drawPaths();
       if (!vehicles.length) return;
 
       var items = screenItems();
@@ -816,6 +852,11 @@
       scheduleDraw();
     }
 
+    function setPaths(nextList) {
+      pathFeatures = Array.isArray(nextList) ? nextList : [];
+      scheduleDraw();
+    }
+
     function setSelectedId(id) {
       selectedId = id || null;
       syncPulse();
@@ -867,6 +908,7 @@
       getView: getView,
       getBbox: getBbox,
       setVehicles: setVehicles,
+      setPaths: setPaths,
       setSelectedId: setSelectedId,
       refreshTheme: refreshTheme,
       retryFailedTiles: retryFailedTiles,

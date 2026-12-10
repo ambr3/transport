@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.2.4";
+const VERSION = "0.2.6";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -27,6 +27,8 @@ const PRECACHE = [
   "./static/js/config.js",
   "./static/js/geo.js",
   "./static/js/feeds.js",
+  "./static/js/boards.js",
+  "./static/js/paths.js",
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
@@ -39,6 +41,14 @@ const PRECACHE = [
   "./static/icons/icon-maskable-512.png",
   "./static/icons/apple-touch-icon.png",
 ];
+
+function appScope() {
+  return (self.registration && self.registration.scope) || new URL("./", self.location.href).href;
+}
+
+function inScope(url) {
+  return url.origin === self.location.origin && url.href.startsWith(appScope());
+}
 
 function cacheable(url) {
   if (url.pathname.includes("/api/") || url.pathname.includes("/tiles/")) {
@@ -76,6 +86,8 @@ const REQUIRED = [
   "./static/js/config.js",
   "./static/js/geo.js",
   "./static/js/feeds.js",
+  "./static/js/boards.js",
+  "./static/js/paths.js",
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
@@ -118,7 +130,7 @@ self.addEventListener("fetch", (event) => {
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin) return;
+  if (!inScope(url)) return;
 
   // Never intercept /api/ or /tiles/ with shell caching: API data must not be
   // replayed stale as live, and tiles are cached on disk by proxy/server.py.

@@ -29,6 +29,9 @@
 
   var state = {
     modes: window.TransportSearch.createModeState(),
+    paths: false,
+    pathFeatures: [],
+    pathError: null,
     vehicles: [],
     sources: {},
     meta: null,
@@ -44,7 +47,8 @@
     recents: [],
     searchItems: [],
     searchHighlight: -1,
-    tileFailedCount: 0
+    tileFailedCount: 0,
+    board: null
   };
 
   var remoteCache = {
@@ -53,9 +57,20 @@
     bus: { vehicles: [], fetchedAt: null, ts: 0, bboxKey: "", source: null }
   };
 
+  var boardState = {
+    type: null,
+    crs: null,
+    atco: null,
+    name: "",
+    tab: "departures",
+    loading: false
+  };
+
   var map = null;
   var pollTimer = null;
   var activeFetch = null;
+  var pathsTimer = null;
+  var pathsFetch = null;
 
   // ------------------------------------------------------------------ utils
 
@@ -122,7 +137,7 @@
     var pauseBtn = $("btn-pause");
     var active = window.TransportSearch.activeModesList(state.modes);
 
-    if (liveControls) liveControls.hidden = active.length === 0;
+    if (liveControls) liveControls.hidden = active.length === 0 && !state.paths;
     if (pauseBtn) {
       pauseBtn.setAttribute("aria-pressed", String(state.paused));
       pauseBtn.textContent = state.paused ? "Resume" : "Pause";
@@ -132,15 +147,33 @@
     var sourceLabel = sourceNames.join(" · ");
 
     if (badge && sep) {
-      if (active.length > 0 && sourceLabel) {
-        badge.textContent = sourceLabel;
-        badge.hidden = false;
-        sep.hidden = false;
-      } else {
-        badge.textContent = "";
-        badge.hidden = true;
-        sep.hidden = true;
+      badge.replaceChildren();
+      var creditLinks = [];
+      if (state.modes.plane) {
+        creditLinks.push(creditLink(
+          "https://opendatacommons.org/licenses/odbl/1-0/",
+          "adsb.lol, Open Database Licence"
+        ));
       }
+      if (state.modes.bus) {
+        creditLinks.push(creditLink(
+          "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+          "Contains public sector information licensed under the Open Government Licence v3.0"
+        ));
+      }
+      if (state.modes.train) {
+        creditLinks.push(creditLink(
+          "https://www.nationalrail.co.uk/",
+          "Powered by National Rail Enquiries"
+        ));
+      }
+      creditLinks.forEach(function (node, i) {
+        if (i) badge.appendChild(document.createTextNode(" · "));
+        badge.appendChild(node);
+      });
+      var showCredits = creditLinks.length > 0;
+      badge.hidden = !showCredits;
+      sep.hidden = !showCredits;
     }
 
     if (feedSummary) {
@@ -158,8 +191,17 @@
       return;
     }
 
-    if (active.length === 0) {
-      pill.textContent = "Select Plane, Bus, Train, or All to show transport on the map.";
+    if (active.length === 0 && !state.paths) {
+      pill.textContent = "Select Plane, Bus, Train, Paths, or All to show the map layers you want.";
+      return;
+    }
+    if (active.length === 0 && state.paths) {
+      if (state.pathError) {
+        pill.classList.add("is-warn");
+        pill.textContent = "Paths: " + state.pathError;
+      } else {
+        pill.textContent = (state.pathFeatures.length || 0) + " path lines · OpenStreetMap";
+      }
       return;
     }
 
@@ -187,7 +229,10 @@
     var errors = [];
     Object.keys(state.sources || {}).forEach(function (k) {
       if (state.sources[k] && state.sources[k].error) {
-        errors.push(modeDisplayName(k) + ": " + state.sources[k].error);
+        var raw = String(state.sources[k].error);
+        // Keep the pill short so long upstream errors don't cover the search UI.
+        var short = raw.length > 72 ? raw.slice(0, 69) + "…" : raw;
+        errors.push(modeDisplayName(k) + ": " + short);
       }
     });
     if (errors.length) {
@@ -196,8 +241,18 @@
       return;
     }
 
+    var pathsPart = "";
+    if (state.paths) {
+      if (state.pathError) {
+        pill.classList.add("is-warn");
+        pathsPart = " · Paths: " + state.pathError;
+      } else {
+        pathsPart = " · " + (state.pathFeatures.length || 0) + " paths";
+      }
+    }
+
     pill.textContent = countText +
-      (sourceLabel ? " · " + sourceLabel : "") + timePart;
+      (sourceLabel ? " · " + sourceLabel : "") + timePart + pathsPart;
   }
 
   // ----------------------------------------------------------- mode toggles
@@ -206,8 +261,124 @@
     var allOn = window.TransportSearch.isAllActive(state.modes);
     document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
       var mode = btn.getAttribute("data-mode");
-      var on = mode === "all" ? allOn : !!state.modes[mode];
+      var on = mode === "all" ? allOn : (mode === "paths" ? !!state.paths : !!state.modes[mode]);
       btn.setAttribute("aria-pressed", String(on));
+    });
+  }
+
+  function renderPathsLegend() {
+    var box = $("paths-legend");
+    if (!box) return;
+    box.replaceChildren();
+    if (!state.paths) {
+      box.hidden = true;
+      return;
+    }
+    var Paths = window.TransportPaths;
+    if (!Paths) {
+      box.hidden = true;
+      return;
+    }
+    var order = ["footpath", "bridleway", "restricted_byway", "boat", "cycle_route", "cycleway"];
+    order.forEach(function (kind) {
+      var item = document.createElement("span");
+      item.className = "paths-legend-item";
+      var sw = document.createElement("span");
+      sw.className = "paths-legend-swatch paths-legend-swatch--" + kind;
+      sw.setAttribute("data-kind", kind);
+      var label = document.createElement("span");
+      label.textContent = Paths.KIND_LABELS[kind] || kind;
+      item.appendChild(sw);
+      item.appendChild(label);
+      box.appendChild(item);
+    });
+    box.hidden = false;
+  }
+
+  function setPathsEnabled(on) {
+    state.paths = !!on;
+    renderModeButtons();
+    renderPathsLegend();
+    if (!state.paths) {
+      if (pathsFetch && pathsFetch.abort) pathsFetch.abort();
+      pathsFetch = null;
+      state.pathFeatures = [];
+      state.pathError = null;
+      if (map) map.setPaths([]);
+      renderStatus();
+      return;
+    }
+    schedulePathsFetch(true);
+    renderStatus();
+  }
+
+  function schedulePathsFetch(immediate) {
+    window.clearTimeout(pathsTimer);
+    if (!state.paths || state.locked || state.offline) return;
+    pathsTimer = window.setTimeout(function () {
+      fetchPaths();
+    }, immediate ? 50 : 450);
+  }
+
+  function fetchPaths() {
+    if (!state.paths || !map || state.locked || state.offline) return;
+    var Paths = window.TransportPaths;
+    if (!Paths) return;
+    var view = map.getView();
+    var bbox = map.getBbox();
+    if (!Paths.canFetch(view.zoom, bbox)) {
+      state.pathFeatures = [];
+      state.pathError = "Zoom in to load paths";
+      if (map) map.setPaths([]);
+      renderStatus();
+      return;
+    }
+    var url;
+    if (IS_REMOTE) {
+      if (!WORKER_URL || !state.passphrase) return;
+      url = WORKER_URL + "/api/paths"
+        + "?south=" + encodeURIComponent(bbox.south)
+        + "&west=" + encodeURIComponent(bbox.west)
+        + "&north=" + encodeURIComponent(bbox.north)
+        + "&east=" + encodeURIComponent(bbox.east);
+    } else {
+      url = "./api/paths"
+        + "?south=" + encodeURIComponent(bbox.south)
+        + "&west=" + encodeURIComponent(bbox.west)
+        + "&north=" + encodeURIComponent(bbox.north)
+        + "&east=" + encodeURIComponent(bbox.east);
+    }
+    if (pathsFetch && pathsFetch.abort) pathsFetch.abort();
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    pathsFetch = controller;
+    var headers = {};
+    if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
+    window.fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: IS_REMOTE ? "omit" : "same-origin",
+      referrerPolicy: "no-referrer",
+      headers: headers,
+      signal: controller ? controller.signal : undefined
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          throw new Error((body && body.error) || ("HTTP " + resp.status));
+        });
+      }
+      return resp.json();
+    }).then(function (raw) {
+      if (!state.paths) return;
+      var features = Paths.normalizeFeatures(raw);
+      state.pathFeatures = features;
+      state.pathError = null;
+      if (map) map.setPaths(features);
+      renderStatus();
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      if (!state.paths) return;
+      state.pathError = err && err.message ? err.message : "Paths failed";
+      renderStatus();
     });
   }
 
@@ -786,6 +957,7 @@
     $("card-coords").textContent = window.Geo.formatCoord(v.lat, v.lon);
     $("card-updated").textContent = formatTimeShort(v.updatedAt);
     $("card-source").textContent = v.source || "Unknown";
+    fillDataCredit($("card-credit"), v.type);
 
     var followBtn = $("btn-follow");
     if (followBtn) {
@@ -819,12 +991,23 @@
     window.Store.setRecents(state.recents);
   }
 
+  function syncSearchOpenClass() {
+    var box = $("search-results");
+    var hud = document.querySelector(".hud-top");
+    if (!hud) return;
+    var open = !!(box && !box.hidden);
+    hud.classList.toggle("is-search-open", open);
+    var pill = $("status-pill");
+    if (pill) pill.setAttribute("aria-hidden", open ? "true" : "false");
+  }
+
   function closeSearchDropdown() {
     var box = $("search-results");
     var input = $("search-input");
     if (box) box.hidden = true;
     if (input) input.setAttribute("aria-expanded", "false");
     state.searchHighlight = -1;
+    syncSearchOpenClass();
   }
 
   function renderSearchDropdown() {
@@ -845,6 +1028,7 @@
       if (!state.recents.length) {
         box.hidden = true;
         input.setAttribute("aria-expanded", "false");
+        syncSearchOpenClass();
         return;
       }
 
@@ -872,6 +1056,7 @@
       });
       box.hidden = false;
       input.setAttribute("aria-expanded", "true");
+      syncSearchOpenClass();
       return;
     }
 
@@ -902,6 +1087,23 @@
       }
     }
 
+    if (!state.offline && q.length >= 2) {
+      results.push({
+        kind: "lookup_stations",
+        id: "action-lookup-stations",
+        label: "Look up stations for \"" + q + "\"",
+        meta: "Names this place to railinfo.uk · opens live departures and arrivals",
+        query: q
+      });
+      results.push({
+        kind: "lookup_bus_stops",
+        id: "action-lookup-bus-stops",
+        label: "Look up bus stops for \"" + q + "\"",
+        meta: "Names the place or map area to bustimes.org · opens next buses",
+        query: q
+      });
+    }
+
     if (!results.length) {
       var empty = document.createElement("div");
       empty.className = "search-empty";
@@ -916,6 +1118,7 @@
 
     box.hidden = false;
     input.setAttribute("aria-expanded", "true");
+    syncSearchOpenClass();
   }
 
   function buildSearchOption(item, idx) {
@@ -947,10 +1150,22 @@
       tag.classList.add("search-item-tag--" + item.mode);
     } else if (item.kind === "place") {
       tag.textContent = "Place";
+    } else if (item.kind === "station") {
+      tag.textContent = "Station";
+      tag.classList.add("search-item-tag--station");
+    } else if (item.kind === "bus_stop") {
+      tag.textContent = "Bus stop";
+      tag.classList.add("search-item-tag--bus_stop");
     } else if (item.kind === "enable_all") {
       tag.textContent = "Enable";
     } else if (item.kind === "search_uk") {
       tag.textContent = "UK Search";
+    } else if (item.kind === "lookup_stations") {
+      tag.textContent = "Stations";
+      tag.classList.add("search-item-tag--station");
+    } else if (item.kind === "lookup_bus_stops") {
+      tag.textContent = "Bus stops";
+      tag.classList.add("search-item-tag--bus_stop");
     } else {
       tag.textContent = "Recent";
     }
@@ -969,6 +1184,55 @@
   function activateSearchItem(item) {
     if (!item) return;
     var input = $("search-input");
+
+    if (item.kind === "lookup_stations") {
+      lookupStations(item.query || (input && input.value) || "");
+      return;
+    }
+
+    if (item.kind === "lookup_bus_stops") {
+      lookupNearbyBusStops(item.query || (input && input.value) || "");
+      return;
+    }
+
+    if (item.kind === "station") {
+      openTrainBoard({ crs: item.crs, name: item.name || item.label });
+      saveRecent({
+        id: item.id,
+        kind: "station",
+        label: item.label,
+        meta: item.meta,
+        query: item.label,
+        crs: item.crs,
+        name: item.name || item.label
+      });
+      if (input) input.value = item.label || "";
+      closeSearchDropdown();
+      return;
+    }
+
+    if (item.kind === "bus_stop") {
+      openBusBoard({
+        atco: item.atco,
+        name: item.name || item.label,
+        lat: item.lat,
+        lon: item.lon
+      });
+      saveRecent({
+        id: item.id,
+        kind: "bus_stop",
+        label: item.label,
+        meta: item.meta,
+        query: item.label,
+        atco: item.atco,
+        name: item.name || item.label,
+        lat: item.lat,
+        lon: item.lon
+      });
+      if (input) input.value = item.label || "";
+      closeSearchDropdown();
+      return;
+    }
 
     if (item.kind === "enable_all") {
       setModes({ plane: true, bus: true, train: true });
@@ -1129,7 +1393,7 @@
     sheet.hidden = false;
     scrim.hidden = false;
     state.openSheetId = id;
-    var trigger = id === "sheet-theme" ? $("btn-theme") : $("btn-sources");
+    var trigger = id === "sheet-theme" ? $("btn-theme") : (id === "sheet-sources" ? $("btn-sources") : null);
     if (trigger) trigger.setAttribute("aria-expanded", "true");
     if (id === "sheet-theme" && window.Theme && window.Theme.paintModeChrome) {
       window.Theme.paintModeChrome();
@@ -1144,9 +1408,394 @@
     var scrim = $("scrim");
     if (sheet) sheet.hidden = true;
     if (scrim) scrim.hidden = true;
-    var trigger = state.openSheetId === "sheet-theme" ? $("btn-theme") : $("btn-sources");
+    var trigger = state.openSheetId === "sheet-theme" ? $("btn-theme")
+      : (state.openSheetId === "sheet-sources" ? $("btn-sources") : null);
     if (trigger) trigger.setAttribute("aria-expanded", "false");
     state.openSheetId = null;
+  }
+
+  function authHeaders() {
+    var headers = {};
+    if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
+    return headers;
+  }
+
+  function boardApiUrl(path) {
+    if (IS_REMOTE) {
+      if (!WORKER_URL) return "";
+      return WORKER_URL + path;
+    }
+    return "." + path;
+  }
+
+  function fetchJson(url, opts) {
+    var o = opts || {};
+    return window.fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: IS_REMOTE ? "omit" : "same-origin",
+      referrerPolicy: "no-referrer",
+      headers: o.headers || {},
+      signal: o.signal
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          var err = new Error((body && body.error) || ("HTTP " + resp.status));
+          err.status = resp.status;
+          throw err;
+        });
+      }
+      return resp.json();
+    });
+  }
+
+  function setBoardStatus(msg) {
+    var el = $("board-status");
+    if (el) el.textContent = msg || "";
+  }
+
+  function creditLink(href, text) {
+    var a = document.createElement("a");
+    a.href = href;
+    a.rel = "noopener noreferrer";
+    a.textContent = text;
+    return a;
+  }
+
+  function fillDataCredit(el, kind) {
+    if (!el) return;
+    el.replaceChildren();
+    el.className = el.id === "card-credit" ? "card-credit" : "board-credit";
+    if (kind === "plane") {
+      el.appendChild(document.createTextNode("Aircraft positions were obtained from adsb.lol and are available under the "));
+      el.appendChild(creditLink("https://opendatacommons.org/licenses/odbl/1-0/", "Open Database Licence"));
+      el.appendChild(document.createTextNode("."));
+      return;
+    }
+    if (kind === "bus") {
+      el.appendChild(document.createTextNode("Contains public sector information licensed under the "));
+      el.appendChild(creditLink(
+        "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "Open Government Licence v3.0"
+      ));
+      el.appendChild(document.createTextNode(". The information has been taken from the bus open data digital service internet site. While the Secretary of State strives to preserve the integrity and quality of information on the bus open data digital service internet site, the Secretary of State cannot warrant the accuracy or quality of the information on the site. This app does not have the endorsement, affiliation, support or approval of the Secretary of State. Contains Transport for Greater Manchester data. Contains OS data © Crown copyright and database right 2025. "));
+      el.appendChild(creditLink("https://www.openstreetmap.org/copyright", "© OpenStreetMap contributors"));
+      return;
+    }
+    if (kind === "train" || kind === "departures" || kind === "arrivals") {
+      el.appendChild(creditLink("https://www.nationalrail.co.uk/", "Powered by National Rail Enquiries"));
+      el.appendChild(document.createTextNode(". Contains public sector information licensed under the "));
+      el.appendChild(creditLink(
+        "https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/",
+        "Open Government Licence v3.0"
+      ));
+      el.appendChild(document.createTextNode(". This app is not an official Network Rail or National Rail service."));
+    }
+  }
+
+  function renderBoardRows(board) {
+    var list = $("board-list");
+    if (!list) return;
+    list.replaceChildren();
+    var rows = board && Array.isArray(board.rows) ? board.rows : [];
+    if (!rows.length) {
+      var empty = document.createElement("p");
+      empty.className = "sheet-hint";
+      empty.textContent = "No times listed right now.";
+      list.appendChild(empty);
+    } else {
+    rows.forEach(function (row) {
+      var item = document.createElement("div");
+      item.className = "board-row" + (row.cancelled ? " is-cancelled" : "");
+
+      var time = document.createElement("div");
+      time.className = "board-row-time";
+      time.textContent = row.time || "—";
+      item.appendChild(time);
+
+      var main = document.createElement("div");
+      main.className = "board-row-main";
+      var dest = document.createElement("div");
+      dest.className = "board-row-dest";
+      if (board.kind === "bus") {
+        dest.textContent = row.destination || "Bus";
+      } else if (board.kind === "arrivals") {
+        dest.textContent = row.origin || row.destination || "Train";
+      } else {
+        dest.textContent = row.destination || "Train";
+      }
+      main.appendChild(dest);
+      var meta = document.createElement("div");
+      meta.className = "board-row-meta";
+      var bits = [];
+      if (row.expected && row.expected !== row.time) bits.push("exp " + row.expected);
+      if (row.statusText) bits.push(row.statusText);
+      if (row.operator) bits.push(row.operator);
+      meta.textContent = bits.join(" · ");
+      if (row.cancelled) meta.classList.add("board-row-status--cancelled");
+      else if (row.lateMin != null && row.lateMin > 0) meta.classList.add("board-row-status--late");
+      main.appendChild(meta);
+      item.appendChild(main);
+
+      if (board.kind === "bus") {
+        var line = document.createElement("div");
+        line.className = "board-row-line";
+        line.textContent = row.line || "?";
+        item.appendChild(line);
+      } else {
+        var plat = document.createElement("div");
+        plat.className = "board-row-platform";
+        plat.textContent = row.platform || "—";
+        item.appendChild(plat);
+      }
+      list.appendChild(item);
+    });
+    }
+    var credit = document.createElement("p");
+    fillDataCredit(credit, board && board.kind === "bus" ? "bus" : "train");
+    list.appendChild(credit);
+  }
+
+  function paintBoardChrome() {
+    var tabs = $("board-tabs");
+    var title = $("sheet-board-title");
+    var isTrain = boardState.type === "train";
+    if (tabs) tabs.hidden = !isTrain;
+    if (title) {
+      title.textContent = boardState.name
+        ? boardState.name
+        : (isTrain ? "Station board" : "Bus stop");
+    }
+    document.querySelectorAll("[data-board-tab]").forEach(function (btn) {
+      var on = btn.getAttribute("data-board-tab") === boardState.tab;
+      btn.setAttribute("aria-selected", String(on));
+    });
+  }
+
+  function loadBoard(force) {
+    if (!boardState.type) return;
+    boardState.loading = true;
+    paintBoardChrome();
+    setBoardStatus("Loading…");
+    var Boards = window.TransportBoards;
+    var req;
+    if (boardState.type === "train") {
+      var crs = boardState.crs;
+      var tab = boardState.tab === "arrivals" ? "arrivals" : "departures";
+      var url = boardApiUrl("/api/boards/" + encodeURIComponent(crs) + "/" + tab + "?limit=20");
+      if (!url) {
+        setBoardStatus("Board helper is not configured.");
+        boardState.loading = false;
+        return;
+      }
+      req = fetchJson(url, { headers: authHeaders() }).then(function (raw) {
+        return Boards.normalizeBoard(raw, tab);
+      });
+    } else {
+      var atco = boardState.atco;
+      var stopName = boardState.name || "";
+      if (IS_REMOTE) {
+        var busUrl = (CFG.remoteBusUrl || "https://bustimes.org/vehicles.json").replace(/\/vehicles\.json$/, "")
+          + "/stops/" + encodeURIComponent(atco) + "/times.json";
+        req = fetchJson(busUrl).then(function (raw) {
+          return Boards.normalizeBusTimes(raw, atco, stopName);
+        });
+      } else {
+        var localUrl = "./api/bus-stop/" + encodeURIComponent(atco) + "/times"
+          + (stopName ? ("?name=" + encodeURIComponent(stopName)) : "");
+        req = fetchJson(localUrl).then(function (raw) {
+          return Boards.normalizeBusTimes(raw, atco, stopName);
+        });
+      }
+    }
+    req.then(function (board) {
+      state.board = board;
+      boardState.loading = false;
+      if (board.name) boardState.name = board.name;
+      paintBoardChrome();
+      renderBoardRows(board);
+      var count = board.rows.length;
+      setBoardStatus(
+        count + (count === 1 ? " service" : " services")
+        + (board.source ? " · " + board.source : "")
+        + (force ? " · refreshed" : "")
+      );
+    }).catch(function (err) {
+      boardState.loading = false;
+      setBoardStatus(err && err.message ? err.message : "Could not load board");
+      renderBoardRows({ rows: [] });
+    });
+  }
+
+  function openTrainBoard(station) {
+    if (!station || !station.crs) return;
+    boardState.type = "train";
+    boardState.crs = station.crs;
+    boardState.atco = null;
+    boardState.name = station.name || station.crs;
+    boardState.tab = "departures";
+    openSheet("sheet-board");
+    loadBoard(false);
+    var place = matchPlaceCoords(station.name);
+    if (place && map) map.flyTo(place.lat, place.lon, place.zoom || 13);
+  }
+
+  function openBusBoard(stop) {
+    if (!stop || !stop.atco) return;
+    boardState.type = "bus";
+    boardState.atco = stop.atco;
+    boardState.crs = null;
+    boardState.name = stop.name || stop.atco;
+    boardState.tab = "departures";
+    openSheet("sheet-board");
+    loadBoard(false);
+    if (map && typeof stop.lat === "number" && typeof stop.lon === "number") {
+      map.flyTo(stop.lat, stop.lon, 15);
+    }
+  }
+
+  function matchPlaceCoords(name) {
+    var n = String(name || "").trim().toLowerCase();
+    if (!n) return null;
+    var places = window.TransportSearch.UK_PLACES || [];
+    for (var i = 0; i < places.length; i++) {
+      var p = places[i];
+      if (!p) continue;
+      if (String(p.name || "").toLowerCase() === n) return p;
+    }
+    for (var j = 0; j < places.length; j++) {
+      var p2 = places[j];
+      if (!p2) continue;
+      var pn = String(p2.name || "").toLowerCase();
+      if (pn.indexOf(n) !== -1 || n.indexOf(pn) !== -1) return p2;
+    }
+    return null;
+  }
+
+  function lookupStations(query) {
+    var q = String(query || "").trim();
+    if (q.length < 2) return;
+    var url = boardApiUrl("/api/stations?q=" + encodeURIComponent(q));
+    if (!url) {
+      toast("Station lookup needs the helper");
+      return;
+    }
+    toast("Looking up stations…");
+    fetchJson(url, { headers: authHeaders() })
+      .then(function (raw) {
+        var stations = window.TransportBoards.normalizeStations(raw);
+        if (!stations.length) {
+          toast("No stations matched \"" + q + "\"");
+          return;
+        }
+        var input = $("search-input");
+        var box = $("search-results");
+        if (!box) return;
+        state.searchItems = stations.map(function (s) {
+          return {
+            kind: "station",
+            id: "station-" + s.crs,
+            label: s.name,
+            meta: "Station " + s.crs + " · opens live board",
+            crs: s.crs,
+            name: s.name,
+            query: q
+          };
+        });
+        box.replaceChildren();
+        state.searchItems.forEach(function (item, idx) {
+          box.appendChild(buildSearchOption(item, idx));
+        });
+        box.hidden = false;
+        if (input) input.setAttribute("aria-expanded", "true");
+        syncSearchOpenClass();
+      })
+      .catch(function (err) {
+        toast(err && err.message ? err.message : "Station lookup failed");
+      });
+  }
+
+  function bboxAround(lat, lon, padDeg) {
+    var pad = typeof padDeg === "number" && padDeg > 0 ? padDeg : 0.035;
+    return {
+      south: lat - pad,
+      north: lat + pad,
+      west: lon - pad,
+      east: lon + pad
+    };
+  }
+
+  function lookupNearbyBusStops(query) {
+    if (!map) return;
+    var place = matchPlaceCoords(query);
+    var bbox;
+    if (place && typeof place.lat === "number" && typeof place.lon === "number") {
+      map.flyTo(place.lat, place.lon, place.zoom || 14);
+      bbox = bboxAround(place.lat, place.lon, 0.04);
+    } else {
+      var view = map.getView();
+      if (view.zoom < 12) {
+        toast("Zoom the map over the town, or search a place name we know");
+        return;
+      }
+      bbox = map.getBbox();
+    }
+    toast("Looking up bus stops…");
+    var req;
+    if (IS_REMOTE) {
+      var busBase = (CFG.remoteBusUrl || "https://bustimes.org/vehicles.json").replace(/\/vehicles\.json$/, "");
+      var url = busBase + "/stops.json"
+        + "?xmin=" + encodeURIComponent(bbox.west.toFixed(5))
+        + "&ymin=" + encodeURIComponent(bbox.south.toFixed(5))
+        + "&xmax=" + encodeURIComponent(bbox.east.toFixed(5))
+        + "&ymax=" + encodeURIComponent(bbox.north.toFixed(5));
+      req = fetchJson(url).then(function (raw) {
+        return window.TransportBoards.normalizeBusStops(raw);
+      });
+    } else {
+      var local = "./api/bus-stops"
+        + "?west=" + encodeURIComponent(bbox.west)
+        + "&south=" + encodeURIComponent(bbox.south)
+        + "&east=" + encodeURIComponent(bbox.east)
+        + "&north=" + encodeURIComponent(bbox.north);
+      req = fetchJson(local).then(function (raw) {
+        return window.TransportBoards.normalizeBusStops(raw);
+      });
+    }
+    req.then(function (stops) {
+      var filtered = window.TransportBoards.filterStopsByQuery(stops, query);
+      // If the name filter finds nothing, still offer every stop in the area.
+      var list = filtered.length ? filtered : (stops || []).slice(0, 20);
+      if (!list.length) {
+        toast("No bus stops found nearby");
+        return;
+      }
+      var input = $("search-input");
+      var box = $("search-results");
+      if (!box) return;
+      state.searchItems = list.map(function (s) {
+        return {
+          kind: "bus_stop",
+          id: "bus-stop-" + s.atco,
+          label: s.name,
+          meta: (s.indicator ? s.indicator + " · " : "") + "Bus stop · opens next buses",
+          atco: s.atco,
+          name: s.name,
+          lat: s.lat,
+          lon: s.lon,
+          query: query
+        };
+      });
+      box.replaceChildren();
+      state.searchItems.forEach(function (item, idx) {
+        box.appendChild(buildSearchOption(item, idx));
+      });
+      box.hidden = false;
+      if (input) input.setAttribute("aria-expanded", "true");
+      syncSearchOpenClass();
+    }).catch(function (err) {
+      toast(err && err.message ? err.message : "Bus stop lookup failed");
+    });
   }
 
   // --------------------------------------------------------- passphrase gate
@@ -1198,7 +1847,7 @@
     }
     if (unlockBtn) {
       unlockBtn.disabled = false;
-      unlockBtn.textContent = "Unlock";
+      unlockBtn.textContent = "Agree";
     }
     setGateError(errorMessage || "");
     if (input) input.focus();
@@ -1303,34 +1952,13 @@
       .finally(function () {
         if (unlockBtn) {
           unlockBtn.disabled = false;
-          unlockBtn.textContent = "Unlock";
+          unlockBtn.textContent = "Agree";
         }
       });
   }
 
   function applyRemoteSourcesCopy() {
-    var busTitle = $("source-bus-title");
-    var busDesc = $("source-bus-desc");
-    var busCredit = $("source-bus-credit");
-    var netNote = $("sources-network-note");
-    var privacyNote = $("sources-privacy-note");
-    if (busTitle) busTitle.textContent = "Buses (UK) — bustimes.org";
-    if (busDesc) {
-      busDesc.textContent =
-        "On GitHub Pages, live UK bus positions load directly in your browser from bustimes.org (built from DfT Bus Open Data Service and Scottish/Welsh feeds) once you zoom in. Unlike the local 127.0.0.1 proxy, bustimes.org receives the map area you are viewing along with your IP address.";
-    }
-    if (busCredit) {
-      busCredit.textContent =
-        "Live bus positions via bustimes.org. Contains public sector information licensed under the Open Government Licence v3.0. Independent app — not run by bustimes.org or any bus company.";
-    }
-    if (netNote) {
-      netNote.textContent =
-        "Only after the passphrase is accepted: OpenStreetMap squares for the area on screen (OpenStreetMap sees your internet address and that the page is ambr3.github.io), a 250 nautical mile plane circle and a Great Britain train snapshot through the Cloudflare helper, and — when Bus is on and you are zoomed in — the visible bus area to bustimes.org.";
-    }
-    if (privacyNote) {
-      privacyNote.textContent =
-        "No accounts, no adverts, and no tracking. GPS stays off. Planes and trains are wide snapshots, so those services do not see which town you opened. OpenStreetMap does see the map squares on screen. On this web version, bustimes.org also sees the bus area once you zoom in. Recent searches stay on this device and are forgotten after 3 days. The passphrase is saved in this browser until you tap Lock.";
-    }
+    /* Sources copy is the same for everyone. One public app, one explanation. */
   }
 
   // ------------------------------------------------------------------- boot
@@ -1385,6 +2013,7 @@
         if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
           fetchVehicles(false);
         }
+        if (!state.locked && state.paths) schedulePathsFetch(false);
       },
       onViewRemember: function (view) {
         if (window.Store.setMapView) window.Store.setMapView(view);
@@ -1410,11 +2039,15 @@
       obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
-    // Mode toggle chips
+    // Mode toggle chips (Paths is independent of All / vehicle modes)
     document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (state.locked) return;
         var mode = btn.getAttribute("data-mode");
+        if (mode === "paths") {
+          setPathsEnabled(!state.paths);
+          return;
+        }
         setModes(window.TransportSearch.toggleMode(state.modes, mode));
       });
     });
@@ -1423,7 +2056,10 @@
     $("btn-refresh").addEventListener("click", function () {
       failureStreak = 0;
       pollDelayMs = POLL_INTERVAL_MS;
-      fetchVehicles(true);
+      if (window.TransportSearch.activeModesList(state.modes).length > 0) {
+        fetchVehicles(true);
+      }
+      if (state.paths) schedulePathsFetch(true);
       toast("Refreshed");
     });
 
@@ -1539,6 +2175,20 @@
     document.querySelectorAll("[data-close-sheet]").forEach(function (btn) {
       btn.addEventListener("click", closeSheets);
     });
+
+    document.querySelectorAll("[data-board-tab]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var tab = btn.getAttribute("data-board-tab");
+        if (!tab || boardState.type !== "train") return;
+        boardState.tab = tab;
+        loadBoard(false);
+      });
+    });
+
+    var boardRefresh = $("btn-board-refresh");
+    if (boardRefresh) {
+      boardRefresh.addEventListener("click", function () { loadBoard(true); });
+    }
 
     document.querySelectorAll("[data-theme-opt]").forEach(function (btn) {
       btn.addEventListener("click", function () {

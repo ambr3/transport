@@ -23,6 +23,8 @@ from .base import VehicleProvider, in_bbox
 from ..upstream import read_url
 
 BODS_BULK_URL = "https://data.bus-data.dft.gov.uk/avl/download/bulk_archive"
+# DfT serves the ZIP from a sibling CDN host (same service, signed URL).
+BODS_DOWNLOAD_HOST = "download.bus-data.dft.gov.uk"
 BODS_SOURCE_NAME = "Bus Open Data Service (DfT, OGL v3.0)"
 DEFAULT_USER_AGENT = "SeclusaTransport/0.1 (local-only PWA)"
 DEFAULT_CACHE_TTL_SEC = 35.0
@@ -198,6 +200,7 @@ def _default_zip_fetcher(url: str, user_agent: str, timeout: float) -> bytes:
         headers={"User-Agent": user_agent, "Accept": "application/zip, */*"},
         timeout=timeout,
         max_bytes=MAX_ZIP_BYTES,
+        allowed_redirect_hosts={BODS_DOWNLOAD_HOST},
     )
 
 

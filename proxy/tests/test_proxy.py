@@ -585,6 +585,118 @@ class LiveProviderParserTests(unittest.TestCase):
         self.assertEqual(empty_calls, 1)
 
 
+class BoardNormalizerTests(unittest.TestCase):
+    def test_station_and_board_normalizers(self) -> None:
+        from proxy.boards import (
+            bound_stop_name,
+            normalize_board,
+            normalize_bus_stops,
+            normalize_bus_times,
+            normalize_stations,
+            validate_crs,
+        )
+
+        self.assertEqual(validate_crs("uck"), "UCK")
+        with self.assertRaises(ValueError):
+            validate_crs("12")
+        stations = normalize_stations([{"crs": "UCK", "description": "Uckfield"}])
+        self.assertEqual(stations[0]["name"], "Uckfield")
+        board = normalize_board(
+            {
+                "crs": "UCK",
+                "name": "Uckfield",
+                "departures": [
+                    {
+                        "public_dep": "1233",
+                        "destination": "London Bridge",
+                        "live_platform": "1",
+                        "variation_status": "ON_TIME",
+                        "variation_min": 0,
+                        "cancelled": False,
+                        "live_train_id": "T1",
+                    }
+                ],
+            },
+            kind="departures",
+        )
+        self.assertEqual(board["rows"][0]["time"], "12:33")
+        self.assertEqual(board["rows"][0]["platform"], "1")
+        self.assertEqual(bound_stop_name("  Stop A  "), "Stop A")
+        with self.assertRaises(ValueError):
+            bound_stop_name("x" * 121)
+        stops = normalize_bus_stops(
+            {
+                "features": [
+                    {
+                        "geometry": {"coordinates": [-0.1, 51.0]},
+                        "properties": {"name": "Stop A", "url": "/stops/1400XX1", "services": ["31"]},
+                    }
+                ]
+            }
+        )
+        self.assertEqual(stops[0]["atco"], "1400XX1")
+        times = normalize_bus_times(
+            {
+                "times": [
+                    {
+                        "id": 1,
+                        "service": {"line_name": "31", "operators": [{"name": "Compass"}]},
+                        "destination": {"name": "Town"},
+                        "aimed_departure_time": "2026-12-10T12:45:00Z",
+                    }
+                ]
+            },
+            atco="1400XX1",
+            stop_name="Stop A",
+        )
+        self.assertEqual(times["rows"][0]["line"], "31")
+        self.assertEqual(times["rows"][0]["time"], "12:45")
+
+
+class PathsNormalizerTests(unittest.TestCase):
+    def test_overpass_paths_and_bbox_gate(self) -> None:
+        from proxy.paths import normalize_overpass, validate_paths_bbox
+
+        with self.assertRaises(ValueError):
+            validate_paths_bbox(50.0, 0.0, 51.5, 1.5)
+        south, west, north, east = validate_paths_bbox(50.95, 0.08, 51.00, 0.12)
+        self.assertAlmostEqual(south, 50.95)
+        features = normalize_overpass(
+            {
+                "elements": [
+                    {
+                        "type": "way",
+                        "id": 1,
+                        "tags": {"designation": "public_bridleway", "name": "Lane"},
+                        "geometry": [{"lat": 50.97, "lon": 0.09}, {"lat": 50.98, "lon": 0.10}],
+                    },
+                    {
+                        "type": "way",
+                        "id": 2,
+                        "tags": {"highway": "cycleway"},
+                        "geometry": [{"lat": 50.97, "lon": 0.091}, {"lat": 50.971, "lon": 0.092}],
+                    },
+                    {
+                        "type": "relation",
+                        "id": 9,
+                        "tags": {"type": "route", "route": "bicycle", "network": "ncn", "ref": "21"},
+                        "members": [
+                            {
+                                "type": "way",
+                                "ref": 3,
+                                "geometry": [{"lat": 50.96, "lon": 0.09}, {"lat": 50.961, "lon": 0.091}],
+                            }
+                        ],
+                    },
+                ]
+            }
+        )
+        kinds = {f["kind"] for f in features}
+        self.assertIn("bridleway", kinds)
+        self.assertIn("cycleway", kinds)
+        self.assertIn("cycle_route", kinds)
+
+
 class UpstreamRedirectTests(unittest.TestCase):
     def test_redirect_must_stay_on_the_same_host(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -595,6 +707,14 @@ class UpstreamRedirectTests(unittest.TestCase):
                 if self.path == "/jump":
                     self.send_response(302)
                     self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/ok")
+                    self.end_headers()
+                    return
+                if self.path == "/to-localhost":
+                    self.send_response(302)
+                    self.send_header(
+                        "Location",
+                        f"http://localhost:{self.server.server_address[1]}/ok",
+                    )
                     self.end_headers()
                     return
                 if self.path == "/away":
@@ -630,6 +750,22 @@ class UpstreamRedirectTests(unittest.TestCase):
                     timeout=5,
                     max_bytes=1000,
                 )
+            # Sibling hostname (127.0.0.1 → localhost) needs an explicit allow-list.
+            with self.assertRaises(ValueError):
+                read_url(
+                    f"http://127.0.0.1:{port}/to-localhost",
+                    headers={"User-Agent": "test"},
+                    timeout=5,
+                    max_bytes=1000,
+                )
+            data = read_url(
+                f"http://127.0.0.1:{port}/to-localhost",
+                headers={"User-Agent": "test"},
+                timeout=5,
+                max_bytes=1000,
+                allowed_redirect_hosts={"localhost"},
+            )
+            self.assertEqual(data, b"ok-tile")
         finally:
             server.shutdown()
             server.server_close()

@@ -17,7 +17,8 @@
 
 (function () {
   var KEY_THEME = "ssc.pref_key_night_mode";
-  var KEY_SETTINGS = "seclusa.settings";
+  var KEY_SETTINGS = "seclusa.transport.settings";
+  var KEY_SETTINGS_LEGACY = "seclusa.settings";
   var BG = {
     grid: 1, blue: 1, lightblue: 1, green: 1, red: 1,
     yellow: 1, black: 1, white: 1, custom: 1
@@ -40,12 +41,26 @@
     return typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
   }
 
-  function readSettingsBg() {
+  function readSettingsObject() {
     try {
       var raw = localStorage.getItem(KEY_SETTINGS);
-      if (!raw) return null;
-      var parsed = JSON.parse(raw);
-      if (!parsed || typeof parsed !== "object") return null;
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+      var legacy = localStorage.getItem(KEY_SETTINGS_LEGACY);
+      if (!legacy) return null;
+      var fromLegacy = JSON.parse(legacy);
+      return fromLegacy && typeof fromLegacy === "object" ? fromLegacy : null;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function readSettingsBg() {
+    try {
+      var parsed = readSettingsObject();
+      if (!parsed) return null;
       var rawBg = parsed.background;
       var bg = BG[rawBg] ? rawBg : (BG_LEGACY[rawBg] || null);
       var custom = readHex(parsed.bgCustom);
