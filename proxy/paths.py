@@ -217,7 +217,7 @@ def fetch_paths(
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
     }
-    raw: bytes | None = None
+    parsed: Any | None = None
     last_err: Exception | None = None
     for base in OVERPASS_URLS:
         try:
@@ -225,18 +225,24 @@ def fetch_paths(
                 raw = fetcher(base, user_agent, timeout, body)
             else:
                 raw = _post_overpass(base, headers=headers, body=body, timeout=timeout)
+            text = raw.decode("utf-8")
+            trimmed = text.lstrip()
+            # Some Overpass mirrors answer HTTP 200 with an HTML error page.
+            if not trimmed.startswith("{"):
+                last_err = ValueError("Unexpected Overpass payload")
+                continue
+            candidate = json.loads(text)
+            if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list):
+                last_err = ValueError("Unexpected Overpass payload")
+                continue
+            parsed = candidate
             break
         except Exception as exc:
             last_err = exc
-            raw = None
+            parsed = None
             continue
-    if raw is None:
+    if parsed is None:
         raise ValueError(str(last_err) if last_err else "Overpass unavailable")
-
-    try:
-        parsed = json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValueError("Unexpected Overpass payload") from exc
 
     features = normalize_overpass(parsed)
     result = {

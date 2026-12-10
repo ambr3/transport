@@ -166,6 +166,45 @@ test("/api/paths requires passphrase and returns normalized Overpass features", 
   assert.equal(calls, 1);
 });
 
+test("/api/paths skips HTML Overpass replies and tries the next mirror", async () => {
+  const calls = [];
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      if (calls.length === 1) {
+        return new Response('<?xml version="1.0"?><html><body>busy</body></html>', {
+          status: 200,
+          headers: { "Content-Type": "text/html" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "way",
+              id: 9,
+              tags: { designation: "public_bridleway" },
+              geometry: [{ lat: 50.97, lon: 0.09 }, { lat: 50.972, lon: 0.092 }],
+            },
+          ],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    },
+  });
+
+  const resp = await handler(
+    new Request("https://worker.example.workers.dev/api/paths?south=50.95&west=0.08&north=51&east=0.12", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.features[0].kind, "bridleway");
+  assert.equal(calls.length, 2);
+});
+
 test("/api/stations and boards require passphrase and forward to railinfo", async () => {
   const calls = [];
   const handler = createWorkerHandler({

@@ -761,8 +761,9 @@ export function createWorkerHandler(deps = {}) {
       }
       try {
         const query = buildOverpassPathsQuery(south, west, north, east);
-        let responseBody = null;
+        let parsed = null;
         let lastStatus = 0;
+        let lastFail = "Overpass unavailable";
         const formBody = `data=${encodeURIComponent(query)}`;
         for (const base of OVERPASS_URLS) {
           try {
@@ -777,29 +778,44 @@ export function createWorkerHandler(deps = {}) {
               { method: "POST", body: formBody }
             );
             lastStatus = upstream.status;
-            if (!upstream.ok) continue;
+            if (!upstream.ok) {
+              lastFail = `Upstream returned HTTP ${lastStatus}`;
+              continue;
+            }
             const text = await upstream.text();
             if (text.length > MAX_PATHS_BYTES) {
-              return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+              lastFail = "Upstream payload exceeded size limit";
+              continue;
             }
-            responseBody = text;
+            const trimmed = String(text || "").trim();
+            // Some Overpass mirrors answer HTTP 200 with an HTML error page.
+            if (!trimmed.startsWith("{")) {
+              lastFail = "Unexpected upstream payload";
+              continue;
+            }
+            try {
+              parsed = JSON.parse(trimmed);
+            } catch {
+              lastFail = "Unexpected upstream payload";
+              continue;
+            }
+            if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.elements)) {
+              lastFail = "Unexpected upstream payload";
+              parsed = null;
+              continue;
+            }
             break;
           } catch {
+            lastFail = "Overpass unavailable";
             continue;
           }
         }
-        if (responseBody == null) {
+        if (parsed == null) {
           return jsonResponse(
-            { ok: false, error: lastStatus ? `Upstream returned HTTP ${lastStatus}` : "Overpass unavailable" },
+            { ok: false, error: lastStatus && lastFail === "Overpass unavailable" ? `Upstream returned HTTP ${lastStatus}` : lastFail },
             502,
             cors
           );
-        }
-        let parsed;
-        try {
-          parsed = JSON.parse(responseBody);
-        } catch {
-          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
         }
         const features = normalizeOverpassPaths(parsed);
         return jsonResponse(
