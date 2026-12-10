@@ -97,7 +97,8 @@
         bus: dark ? "#d97706" : "#b45309",
         train: dark ? "#34d399" : "#157347",
         selectRing: dark ? "#ffffff" : "#0a0a0a",
-        halo: dark ? "rgba(10,10,10,0.92)" : "rgba(255,255,255,0.95)",
+        // Thick white/black edge so markers stay readable on busy tiles.
+        halo: dark ? "rgba(10,10,10,0.96)" : "rgba(255,255,255,0.98)",
         tilePlaceholder: dark ? "#181818" : "#ecece8",
         tileGrid: dark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.06)"
       };
@@ -253,22 +254,22 @@
     function drawSelectRing(ctx, radius) {
       var breathe = 0;
       if (!reduceMotion) {
-        breathe = Math.sin(Date.now() / 520) * 1.6;
+        breathe = Math.sin(Date.now() / 520) * 2.1;
       }
       ctx.beginPath();
       ctx.arc(0, 0, radius + breathe, 0, Math.PI * 2);
       ctx.strokeStyle = palette.selectRing;
-      ctx.lineWidth = 2.5;
+      ctx.lineWidth = 3.2;
       ctx.stroke();
     }
 
     function drawPlaneMarker(ctx, x, y, headingDeg, isSelected, isHovered, showTick) {
-      var s = isSelected ? 1.28 : (isHovered ? 1.12 : 1.0);
+      var s = isSelected ? 1.34 : (isHovered ? 1.16 : 1.08);
       ctx.save();
       ctx.translate(x, y);
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
-      if (isSelected) drawSelectRing(ctx, 18);
+      if (isSelected) drawSelectRing(ctx, 20);
       ctx.rotate(headingRad(headingDeg));
       ctx.scale(s, s);
       if (showTick) {
@@ -276,7 +277,7 @@
         ctx.moveTo(0, -13);
         ctx.lineTo(0, -20);
         ctx.strokeStyle = palette.plane;
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
       }
       ctx.beginPath();
@@ -297,7 +298,7 @@
       ctx.lineTo(-11, 1);
       ctx.lineTo(-1.6, -4);
       ctx.closePath();
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 3;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
       ctx.fillStyle = palette.plane;
@@ -306,9 +307,9 @@
     }
 
     function drawBusMarker(ctx, x, y, label, headingDeg, isSelected, isHovered) {
-      var r = isSelected ? 11.5 : (isHovered ? 10.5 : 9.5);
+      var r = isSelected ? 12.5 : (isHovered ? 11.5 : 10.5);
       var text = String(label || "B").slice(0, 5);
-      var w = Math.max(r * 2, text.length * 6.5 + 10);
+      var w = Math.max(r * 2, text.length * 6.8 + 12);
       var h = r * 1.75;
       var hasHeading = typeof headingDeg === "number" && Number.isFinite(headingDeg);
 
@@ -328,17 +329,17 @@
         ctx.restore();
       }
 
-      if (isSelected) drawSelectRing(ctx, Math.max(w, h) / 2 + 6);
+      if (isSelected) drawSelectRing(ctx, Math.max(w, h) / 2 + 7);
 
       roundRect(ctx, -w / 2, -h / 2, w, h, 6);
       ctx.fillStyle = palette.bus;
       ctx.fill();
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 2.6;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
 
       ctx.fillStyle = "#ffffff";
-      ctx.font = "700 10px system-ui, -apple-system, sans-serif";
+      ctx.font = "700 11px system-ui, -apple-system, sans-serif";
       ctx.textAlign = "center";
       ctx.textBaseline = "middle";
       ctx.fillText(text, 0, 0.5);
@@ -347,7 +348,7 @@
 
     function drawTrainMarker(ctx, x, y, label, headingDeg, positionType, isSelected, isHovered) {
       var isApprox = positionType === "estimate" || positionType === "timing_point";
-      var r = isSelected ? 10.5 : (isHovered ? 9.5 : 8.5);
+      var r = isSelected ? 11.5 : (isHovered ? 10.5 : 9.5);
       var hasHeading = typeof headingDeg === "number" && Number.isFinite(headingDeg);
 
       ctx.save();
@@ -357,14 +358,14 @@
         ctx.save();
         ctx.setLineDash([3, 3]);
         ctx.beginPath();
-        ctx.arc(0, 0, r + 4.5, 0, Math.PI * 2);
+        ctx.arc(0, 0, r + 5, 0, Math.PI * 2);
         ctx.strokeStyle = palette.train;
-        ctx.lineWidth = 1.6;
+        ctx.lineWidth = 1.8;
         ctx.stroke();
         ctx.restore();
       }
 
-      if (isSelected) drawSelectRing(ctx, r + 8);
+      if (isSelected) drawSelectRing(ctx, r + 9);
 
       if (hasHeading) {
         ctx.rotate((headingDeg * Math.PI) / 180);
@@ -379,7 +380,7 @@
         // Symmetric rail badge when timing-point feed has no compass heading.
         roundRect(ctx, -r * 0.82, -r * 0.82, r * 1.64, r * 1.64, 4);
       }
-      ctx.lineWidth = 2.4;
+      ctx.lineWidth = 3;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
       ctx.fillStyle = palette.train;
@@ -387,7 +388,7 @@
 
       // Inner white rail bar
       ctx.fillStyle = "#ffffff";
-      ctx.fillRect(-2, -3.5, 4, 7);
+      ctx.fillRect(-2.2, -3.8, 4.4, 7.6);
       ctx.restore();
     }
 
@@ -498,7 +499,7 @@
     }
 
     function drawCluster(item, isHovered) {
-      var r = isHovered ? 18 : 16;
+      var r = isHovered ? 20 : 18;
       var mixed = ["plane", "bus", "train"].filter(function (mode) {
         return item.modes && item.modes[mode] > 0;
       }).length > 1;
@@ -508,18 +509,18 @@
       vehCtx.arc(0, 0, r, 0, Math.PI * 2);
       vehCtx.fillStyle = modeColour(dominantMode(item.modes));
       vehCtx.fill();
-      vehCtx.lineWidth = 2.4;
+      vehCtx.lineWidth = 3;
       vehCtx.strokeStyle = palette.halo;
       vehCtx.stroke();
       if (mixed) {
         vehCtx.beginPath();
-        vehCtx.arc(0, 0, r - 4, 0, Math.PI * 2);
+        vehCtx.arc(0, 0, r - 4.5, 0, Math.PI * 2);
         vehCtx.strokeStyle = "#ffffff";
-        vehCtx.lineWidth = 1.5;
+        vehCtx.lineWidth = 1.7;
         vehCtx.stroke();
       }
       vehCtx.fillStyle = "#ffffff";
-      vehCtx.font = "700 12px system-ui, -apple-system, sans-serif";
+      vehCtx.font = "700 13px system-ui, -apple-system, sans-serif";
       vehCtx.textAlign = "center";
       vehCtx.textBaseline = "middle";
       vehCtx.fillText(String(item.count), 0, 0.5);

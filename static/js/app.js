@@ -183,7 +183,7 @@
     }
 
     if (!pill) return;
-    pill.classList.remove("is-warn", "is-bad");
+    pill.classList.remove("is-warn", "is-bad", "is-idle");
 
     if (state.offline) {
       pill.classList.add("is-bad");
@@ -192,6 +192,7 @@
     }
 
     if (active.length === 0 && !state.paths) {
+      pill.classList.add("is-idle");
       pill.textContent = "Select Plane, Bus, Train, Paths, or All to show the map layers you want.";
       return;
     }
@@ -205,10 +206,13 @@
       return;
     }
 
+    // Phone: keep the strip to counts / errors — licences stay in footer + Sources.
+    var phoneStatus = window.matchMedia("(max-width: 560px)").matches;
+    var sourcePart = (!phoneStatus && sourceLabel) ? " · " + sourceLabel : "";
+
     if (state.paused) {
       pill.classList.add("is-warn");
-      pill.textContent = "Updates paused · " + state.vehicles.length + " shown" +
-        (sourceLabel ? " · " + sourceLabel : "");
+      pill.textContent = "Updates paused · " + state.vehicles.length + " shown" + sourcePart;
       return;
     }
 
@@ -251,8 +255,7 @@
       }
     }
 
-    pill.textContent = countText +
-      (sourceLabel ? " · " + sourceLabel : "") + timePart + pathsPart;
+    pill.textContent = countText + sourcePart + timePart + pathsPart;
   }
 
   // ----------------------------------------------------------- mode toggles
@@ -280,18 +283,24 @@
       return;
     }
     var order = ["footpath", "bridleway", "restricted_byway", "boat", "cycle_route", "cycleway"];
+    var names = [];
     order.forEach(function (kind) {
       var item = document.createElement("span");
       item.className = "paths-legend-item";
+      var kindName = Paths.KIND_LABELS[kind] || kind;
+      names.push(kindName);
       var sw = document.createElement("span");
       sw.className = "paths-legend-swatch paths-legend-swatch--" + kind;
       sw.setAttribute("data-kind", kind);
+      sw.title = kindName;
       var label = document.createElement("span");
-      label.textContent = Paths.KIND_LABELS[kind] || kind;
+      label.className = "paths-legend-label";
+      label.textContent = kindName;
       item.appendChild(sw);
       item.appendChild(label);
       box.appendChild(item);
     });
+    box.setAttribute("aria-label", "Paths legend: " + names.join(", "));
     box.hidden = false;
   }
 
@@ -900,8 +909,11 @@
     if (!card) return;
     if (!v) {
       card.hidden = true;
+      card.removeAttribute("data-mode");
       return;
     }
+
+    card.setAttribute("data-mode", v.type || "");
 
     var badge = $("card-mode-badge");
     badge.textContent = modeDisplayName(v.type);
@@ -1557,10 +1569,11 @@
         line.className = "board-row-line";
         line.textContent = row.line || "?";
         item.appendChild(line);
-      } else {
+      } else if (row.platform) {
+        // Hide the badge when railinfo has no platform — empty "—" only ate space.
         var plat = document.createElement("div");
         plat.className = "board-row-platform";
-        plat.textContent = row.platform || "—";
+        plat.textContent = row.platform;
         item.appendChild(plat);
       }
       list.appendChild(item);
