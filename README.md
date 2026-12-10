@@ -10,7 +10,7 @@ Type a place name. The app does not use where you are standing. Turn a button on
 
 Right now this app is for friends and family. That is why there is a shared password on the page. It is not a private account of your own — just a lock so the live map is not open to everyone yet.
 
-If you are really interested, email me for the password.
+If you are really interested, [contact me](https://ambr3.github.io/site/) for the password.
 
 ## Licence
 
