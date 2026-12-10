@@ -94,7 +94,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
     removeItem(k) { delete this._v[k]; },
   };
   const cacheMock = {
-    keys: async () => ["seclusa-transport-v0.2.8", "seclusaweather-v0.9.18"],
+    keys: async () => ["seclusa-transport-v0.2.9", "seclusaweather-v0.9.18"],
     delete: async (k) => { deletedCaches.push(k); return true; },
   };
   const { Store } = load("store.js", { localStorage: storage, caches: cacheMock });
@@ -110,7 +110,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
   assert.equal(storage.getItem("seclusa.transport.settings"), null);
   assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
-  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.8"]);
+  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.9"]);
 });
 
 test("map view is remembered and junk is ignored", () => {
@@ -309,6 +309,22 @@ test("board normalizers parse railinfo stations/boards and bustimes stops/times"
   });
   assert.equal(stops[0].atco, "1400XX1");
   assert.equal(stops[0].lat, 51.0);
+
+  const wrapped = TransportBoards.normalizeBusStops({
+    source: "bustimes.org",
+    stops: {
+      type: "FeatureCollection",
+      features: [
+        {
+          type: "Feature",
+          geometry: { type: "Point", coordinates: [0.09, 50.97] },
+          properties: { name: "Uckfield, Bus Station", url: "/stops/1400XX2", services: ["31A"] },
+        },
+      ],
+    },
+  });
+  assert.equal(wrapped[0].atco, "1400XX2");
+  assert.equal(wrapped[0].name, "Uckfield, Bus Station");
 
   const times = TransportBoards.normalizeBusTimes({
     times: [

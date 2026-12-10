@@ -111,8 +111,18 @@
   }
 
   function normalizeBusStops(payload) {
-    if (payload && Array.isArray(payload.stops)) return payload.stops.slice(0, 40);
+    // Already-normalized stop rows from the local helper.
+    if (payload && Array.isArray(payload.stops) && payload.stops[0] && payload.stops[0].atco) {
+      return payload.stops.slice(0, 40);
+    }
+    if (Array.isArray(payload) && payload[0] && payload[0].atco) {
+      return payload.slice(0, 40);
+    }
     var data = payload && typeof payload === "object" ? payload : {};
+    // Worker wraps the bustimes GeoJSON as { stops: FeatureCollection }.
+    if (data.stops && typeof data.stops === "object" && Array.isArray(data.stops.features)) {
+      data = data.stops;
+    }
     var features = Array.isArray(data.features) ? data.features : [];
     var out = [];
     for (var i = 0; i < features.length; i++) {

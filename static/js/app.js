@@ -1773,8 +1773,7 @@
         return;
       }
       req = fetchJson(url, { headers: authHeaders() }).then(function (raw) {
-        var rows = raw && Array.isArray(raw.stops) ? raw.stops : raw;
-        return window.TransportBoards.normalizeBusStops(rows);
+        return window.TransportBoards.normalizeBusStops(raw);
       });
     } else {
       var local = "./api/bus-stops"
