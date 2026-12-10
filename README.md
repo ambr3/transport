@@ -10,7 +10,7 @@ Type a place name. The app does not use where you are standing. Turn a button on
 
 Right now this app is for friends and family. That is why there is a shared password on the page. It is not a private account of your own — just a lock so the live map is not open to everyone yet.
 
-If you are really interested, email me for the password: [ambr3@dav3.mailer.me](mailto:ambr3@dav3.mailer.me)
+If you are really interested, email me for the password.
 
 ## Licence
 
@@ -67,4 +67,10 @@ Network Rail’s feeds use the Open Government Licence line above. They also say
 
 Do not use this app to find your way. It is not an official service. The information can be wrong or late. Check the real screen and the real signs.
 
-Built as a hobby. Not professionally checked. Use it at your own risk.
+## Disclaimer
+
+This project was built by a hobbyist using AI coding tools, mainly Cursor. I review the code as carefully as I can, but I'm not a professional software developer.
+
+I keep it local-first, with no server-side code, to limit the risk. Even so, use it at your own risk. Avoid relying on it for anything that handles sensitive data or needs strong security.
+
+The code is open source, so anyone is welcome to read, improve, or fix it. If you spot a security issue or a bug, please open an issue or a pull request.
