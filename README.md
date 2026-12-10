@@ -12,10 +12,6 @@ Right now this app is for friends and family. That is why there is a shared pass
 
 If you are really interested, [contact me](https://ambr3.github.io/site/) for the password.
 
-## Licence
-
-GPL-3.0. See [LICENSE.txt](LICENSE.txt).
-
 ## Privacy
 
 Nothing is looked up until you tap a button.
@@ -74,3 +70,7 @@ This project was built by a hobbyist using AI coding tools, mainly Cursor. I rev
 I keep it local-first, with no server-side code, to limit the risk. Even so, use it at your own risk. Avoid relying on it for anything that handles sensitive data or needs strong security.
 
 The code is open source, so anyone is welcome to read, improve, or fix it. If you spot a security issue or a bug, please open an issue or a pull request.
+
+## Licence
+
+GPL-3.0. See [LICENSE.txt](LICENSE.txt).
