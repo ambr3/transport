@@ -5,8 +5,8 @@
 (function (root) {
   "use strict";
 
-  var MIN_ZOOM = 12;
-  var MAX_BBOX_AREA = 0.08;
+  var MIN_ZOOM = 11;
+  var MAX_BBOX_AREA = 0.18;
 
   var KIND_LABELS = {
     footpath: "Public footpath",

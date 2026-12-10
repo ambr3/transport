@@ -31,6 +31,7 @@ const BUSTIMES_TIMES_URL = "https://bustimes.org/stops";
 const OVERPASS_URLS = [
   "https://overpass-api.de/api/interpreter",
   "https://lz4.overpass-api.de/api/interpreter",
+  "https://overpass.openstreetmap.fr/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
 const WORKER_USER_AGENT = "SeclusaTransport-Worker/0.1 (+https://github.com)";
@@ -40,7 +41,7 @@ const MAX_BOARD_BYTES = 1 * 1024 * 1024;
 const MAX_PATHS_BYTES = 4 * 1024 * 1024;
 const MAX_PATH_FEATURES = 800;
 const MAX_PATH_COORDS = 400;
-const MAX_PATHS_BBOX_AREA = 0.08;
+const MAX_PATHS_BBOX_AREA = 0.18;
 const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
 const CRS_RE = /^[A-Za-z]{3}$/;
 const ATCO_RE = /^[A-Za-z0-9:_-]{1,64}$/;
@@ -172,6 +173,12 @@ export function normalizeOverpassPaths(payload) {
   const elements = Array.isArray(data.elements) ? data.elements : [];
   const out = [];
   const seen = new Set();
+  const wayCoords = new Map();
+  for (const el of elements) {
+    if (!el || el.type !== "way" || el.id == null) continue;
+    const coords = pathCoordsFromGeometry(el.geometry);
+    if (coords.length >= 2) wayCoords.set(el.id, coords);
+  }
   for (const el of elements) {
     if (!el || typeof el !== "object") continue;
     const etype = String(el.type || "");
@@ -203,7 +210,10 @@ export function normalizeOverpassPaths(payload) {
       const name = String(tags.name || tags.ref || network.toUpperCase()).trim();
       members.forEach((mem, mi) => {
         if (!mem || mem.type !== "way") return;
-        const coords = pathCoordsFromGeometry(mem.geometry);
+        let coords = pathCoordsFromGeometry(mem.geometry);
+        if (coords.length < 2 && mem.ref != null && wayCoords.has(mem.ref)) {
+          coords = wayCoords.get(mem.ref);
+        }
         if (coords.length < 2) return;
         const fid = `rel-${el.id}-way-${mem.ref != null ? mem.ref : mi}`;
         if (seen.has(fid)) return;
@@ -222,8 +232,12 @@ export function normalizeOverpassPaths(payload) {
   return out.slice(0, MAX_PATH_FEATURES);
 }
 
-function buildOverpassPathsQuery(south, west, north, east) {
-  const bbox = `${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}`;
+function overpassBbox(south, west, north, east) {
+  return `${south.toFixed(5)},${west.toFixed(5)},${north.toFixed(5)},${east.toFixed(5)}`;
+}
+
+function buildOverpassWaysQuery(south, west, north, east) {
+  const bbox = overpassBbox(south, west, north, east);
   return `
 [out:json][timeout:25];
 (
@@ -232,9 +246,27 @@ function buildOverpassPathsQuery(south, west, north, east) {
   way["designation"="restricted_byway"](${bbox});
   way["designation"="byway_open_to_all_traffic"](${bbox});
   way["highway"="cycleway"](${bbox});
-  relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox});
 );
 out geom;
+`.trim();
+}
+
+function buildOverpassPathsQuery(south, west, north, east) {
+  const bbox = overpassBbox(south, west, north, east);
+  return `
+[out:json][timeout:25];
+(
+  way["designation"="public_footpath"](${bbox});
+  way["designation"="public_bridleway"](${bbox});
+  way["designation"="restricted_byway"](${bbox});
+  way["designation"="byway_open_to_all_traffic"](${bbox});
+  way["highway"="cycleway"](${bbox});
+);
+out geom;
+relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox})->.routes;
+way(r.routes)(${bbox});
+out geom;
+.routes out tags;
 `.trim();
 }
 
@@ -901,56 +933,65 @@ export function createWorkerHandler(deps = {}) {
         return jsonResponse({ ok: false, error: "Zoom in closer to load paths" }, 400, cors);
       }
       try {
-        const query = buildOverpassPathsQuery(south, west, north, east);
-        let parsed = null;
-        let lastStatus = 0;
-        let lastFail = "Overpass unavailable";
-        const formBody = `data=${encodeURIComponent(query)}`;
-        for (const base of OVERPASS_URLS) {
-          try {
-            const upstream = await fetchChecked(
-              fetchImpl,
-              base,
-              {
-                "User-Agent": WORKER_USER_AGENT,
-                Accept: "application/json",
-                "Content-Type": "application/x-www-form-urlencoded",
-              },
-              { method: "POST", body: formBody }
-            );
-            lastStatus = upstream.status;
-            if (!upstream.ok) {
-              lastFail = `Upstream returned HTTP ${lastStatus}`;
-              continue;
-            }
-            const text = await upstream.text();
-            if (text.length > MAX_PATHS_BYTES) {
-              lastFail = "Upstream payload exceeded size limit";
-              continue;
-            }
-            const trimmed = String(text || "").trim();
-            // Some Overpass mirrors answer HTTP 200 with an HTML error page.
+        const loadOverpass = async (query) => {
+          let parsed = null;
+          let lastStatus = 0;
+          let lastFail = "Overpass unavailable";
+          const formBody = `data=${encodeURIComponent(query)}`;
+          for (const base of OVERPASS_URLS) {
+            try {
+              const upstream = await fetchChecked(
+                fetchImpl,
+                base,
+                {
+                  "User-Agent": WORKER_USER_AGENT,
+                  Accept: "application/json",
+                  "Content-Type": "application/x-www-form-urlencoded",
+                },
+                { method: "POST", body: formBody }
+              );
+              lastStatus = upstream.status;
+              if (!upstream.ok) {
+                lastFail = `Upstream returned HTTP ${lastStatus}`;
+                continue;
+              }
+              const text = await upstream.text();
+              if (text.length > MAX_PATHS_BYTES) {
+                lastFail = "Upstream payload exceeded size limit";
+                continue;
+              }
+              const trimmed = String(text || "").trim();
+              // Some Overpass mirrors answer HTTP 200 with an HTML error page.
             if (!trimmed.startsWith("{")) {
-              lastFail = "Unexpected upstream payload";
+              lastFail = "Paths are busy. Try again in a moment.";
               continue;
             }
             try {
               parsed = JSON.parse(trimmed);
             } catch {
-              lastFail = "Unexpected upstream payload";
+              lastFail = "Paths are busy. Try again in a moment.";
               continue;
             }
             if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.elements)) {
-              lastFail = "Unexpected upstream payload";
-              parsed = null;
+              lastFail = "Paths are busy. Try again in a moment.";
+                parsed = null;
+                continue;
+              }
+              return { parsed, lastStatus, lastFail };
+            } catch {
+              lastFail = "Overpass unavailable";
               continue;
             }
-            break;
-          } catch {
-            lastFail = "Overpass unavailable";
-            continue;
           }
+          return { parsed, lastStatus, lastFail };
+        };
+        let loaded = await loadOverpass(buildOverpassWaysQuery(south, west, north, east));
+        if (loaded.parsed == null) {
+          loaded = await loadOverpass(buildOverpassPathsQuery(south, west, north, east));
         }
+        const parsed = loaded.parsed;
+        const lastStatus = loaded.lastStatus;
+        const lastFail = loaded.lastFail;
         if (parsed == null) {
           return jsonResponse(
             { ok: false, error: lastStatus && lastFail === "Overpass unavailable" ? `Upstream returned HTTP ${lastStatus}` : lastFail },

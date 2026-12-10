@@ -17,6 +17,7 @@ from .upstream import validate_upstream_url
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
     "https://lz4.overpass-api.de/api/interpreter",
+    "https://overpass.openstreetmap.fr/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 )
 DEFAULT_USER_AGENT = "SeclusaTransport/0.2 (local-only PWA; OSM Overpass; ODbL)"
@@ -24,7 +25,7 @@ MAX_JSON_BYTES = 4 * 1024 * 1024
 MAX_FEATURES = 800
 MAX_COORDS_PER_WAY = 400
 MIN_ZOOM_HINT = 12
-MAX_BBOX_AREA = 0.08  # ~deg² — keep Overpass fair-use friendly
+MAX_BBOX_AREA = 0.18  # ~deg² — town and nearby villages, not a whole county
 CACHE_TTL_SEC = 90.0
 
 KIND_FOOTPATH = "footpath"
@@ -85,8 +86,12 @@ def _post_overpass(
     return data
 
 
-def _overpass_query(south: float, west: float, north: float, east: float) -> str:
-    bbox = f"{south:.5f},{west:.5f},{north:.5f},{east:.5f}"
+def _bbox_clause(south: float, west: float, north: float, east: float) -> str:
+    return f"{south:.5f},{west:.5f},{north:.5f},{east:.5f}"
+
+
+def _ways_query(south: float, west: float, north: float, east: float) -> str:
+    bbox = _bbox_clause(south, west, north, east)
     return f"""
 [out:json][timeout:25];
 (
@@ -95,9 +100,28 @@ def _overpass_query(south: float, west: float, north: float, east: float) -> str
   way["designation"="restricted_byway"]({bbox});
   way["designation"="byway_open_to_all_traffic"]({bbox});
   way["highway"="cycleway"]({bbox});
-  relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"]({bbox});
 );
 out geom;
+""".strip()
+
+
+def _overpass_query(south: float, west: float, north: float, east: float) -> str:
+    """Paths plus cycle-route ways clipped to the map. Full route geometry is not requested."""
+    bbox = _bbox_clause(south, west, north, east)
+    return f"""
+[out:json][timeout:25];
+(
+  way["designation"="public_footpath"]({bbox});
+  way["designation"="public_bridleway"]({bbox});
+  way["designation"="restricted_byway"]({bbox});
+  way["designation"="byway_open_to_all_traffic"]({bbox});
+  way["highway"="cycleway"]({bbox});
+);
+out geom;
+relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"]({bbox})->.routes;
+way(r.routes)({bbox});
+out geom;
+.routes out tags;
 """.strip()
 
 
@@ -131,6 +155,13 @@ def normalize_overpass(payload: Any) -> list[dict[str, Any]]:
     elements = data.get("elements") if isinstance(data.get("elements"), list) else []
     out: list[dict[str, Any]] = []
     seen: set[str] = set()
+    way_coords: dict[Any, list[list[float]]] = {}
+    for el in elements:
+        if not isinstance(el, dict) or str(el.get("type") or "") != "way":
+            continue
+        coords = _coords_from_geometry(el.get("geometry"))
+        if len(coords) >= 2 and el.get("id") is not None:
+            way_coords[el.get("id")] = coords
 
     for el in elements:
         if not isinstance(el, dict):
@@ -171,6 +202,8 @@ def normalize_overpass(payload: Any) -> list[dict[str, Any]]:
                     continue
                 coords = _coords_from_geometry(mem.get("geometry"))
                 if len(coords) < 2:
+                    coords = way_coords.get(mem.get("ref")) or []
+                if len(coords) < 2:
                     continue
                 mid = mem.get("ref")
                 fid = f"rel-{eid}-way-{mid if mid is not None else mi}"
@@ -210,39 +243,51 @@ def fetch_paths(
         if hit and (now - hit[0]) < CACHE_TTL_SEC:
             return hit[1]
 
-    query = _overpass_query(*bbox)
-    body = urllib.parse.urlencode({"data": query}).encode("utf-8")
     headers = {
         "User-Agent": user_agent,
         "Accept": "application/json",
         "Content-Type": "application/x-www-form-urlencoded",
     }
-    parsed: Any | None = None
-    last_err: Exception | None = None
-    for base in OVERPASS_URLS:
-        try:
-            if fetcher:
-                raw = fetcher(base, user_agent, timeout, body)
-            else:
-                raw = _post_overpass(base, headers=headers, body=body, timeout=timeout)
-            text = raw.decode("utf-8")
-            trimmed = text.lstrip()
-            # Some Overpass mirrors answer HTTP 200 with an HTML error page.
-            if not trimmed.startswith("{"):
-                last_err = ValueError("Unexpected Overpass payload")
+
+    def _load_query(query: str) -> Any | None:
+        body = urllib.parse.urlencode({"data": query}).encode("utf-8")
+        last_err: Exception | None = None
+        for base in OVERPASS_URLS:
+            try:
+                if fetcher:
+                    raw = fetcher(base, user_agent, timeout, body)
+                else:
+                    raw = _post_overpass(base, headers=headers, body=body, timeout=timeout)
+                text = raw.decode("utf-8")
+                trimmed = text.lstrip("\ufeff \t\r\n")
+                # Some Overpass mirrors answer HTTP 200 with an HTML error page.
+                if not trimmed.startswith("{"):
+                    last_err = ValueError("Paths are busy. Try again in a moment.")
+                    continue
+                candidate = json.loads(text)
+                if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list):
+                    last_err = ValueError("Paths are busy. Try again in a moment.")
+                    continue
+                return candidate
+            except Exception as exc:
+                last_err = exc
                 continue
-            candidate = json.loads(text)
-            if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list):
-                last_err = ValueError("Unexpected Overpass payload")
-                continue
-            parsed = candidate
-            break
-        except Exception as exc:
-            last_err = exc
-            parsed = None
-            continue
+        if last_err:
+            raise last_err
+        return None
+
+    try:
+        # Footpaths first. The cycle-route query is heavier and must not hide them.
+        parsed = _load_query(_ways_query(*bbox))
+    except Exception:
+        parsed = None
     if parsed is None:
-        raise ValueError(str(last_err) if last_err else "Overpass unavailable")
+        try:
+            parsed = _load_query(_overpass_query(*bbox))
+        except Exception:
+            parsed = None
+    if parsed is None:
+        raise ValueError("Overpass unavailable")
 
     features = normalize_overpass(parsed)
     result = {

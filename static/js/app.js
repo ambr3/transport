@@ -1693,7 +1693,10 @@
   }
 
   function lookupStations(query) {
-    var q = String(query || "").trim();
+    var typed = String(query || "").trim();
+    var q = window.TransportSearch.stationLookupQuery
+      ? window.TransportSearch.stationLookupQuery(typed)
+      : typed;
     if (q.length < 2) return;
     var url = boardApiUrl("/api/stations?q=" + encodeURIComponent(q));
     if (!url) {
@@ -1704,6 +1707,10 @@
     fetchJson(url, { headers: authHeaders() })
       .then(function (raw) {
         var stations = window.TransportBoards.normalizeStations(raw);
+        if (q !== typed && /^[A-Z]{3}$/.test(q)) {
+          var exact = stations.filter(function (s) { return s.crs === q; });
+          if (exact.length) stations = exact;
+        }
         if (!stations.length) {
           toast("No stations matched \"" + q + "\"");
           return;

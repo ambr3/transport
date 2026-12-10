@@ -248,6 +248,63 @@ test("/api/paths skips HTML Overpass replies and tries the next mirror", async (
   assert.equal(calls.length, 2);
 });
 
+test("/api/paths falls back to ways when the cycle-route query has no elements", async () => {
+  const { normalizeOverpassPaths } = await import("../worker/worker.js");
+  const joined = normalizeOverpassPaths({
+    elements: [
+      {
+        type: "way",
+        id: 3,
+        tags: { highway: "residential" },
+        geometry: [{ lat: 50.96, lon: 0.09 }, { lat: 50.961, lon: 0.091 }],
+      },
+      {
+        type: "relation",
+        id: 9,
+        tags: { type: "route", route: "bicycle", network: "ncn", ref: "21" },
+        members: [{ type: "way", ref: 3 }],
+      },
+    ],
+  });
+  assert.equal(joined[0].kind, "cycle_route");
+  assert.equal(joined[0].network, "ncn");
+
+  let calls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async (_url, init) => {
+      calls += 1;
+      const body = init && init.body ? String(init.body) : "";
+      if (!decodeURIComponent(body).includes("relation[")) {
+        return new Response(JSON.stringify({ remark: "runtime error" }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "way",
+              id: 7,
+              tags: { designation: "public_footpath" },
+              geometry: [{ lat: 50.91, lon: 0.02 }, { lat: 50.92, lon: 0.03 }],
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+
+  const resp = await handler(
+    new Request("https://worker.example.workers.dev/api/paths?south=50.9&west=0.01&north=50.93&east=0.04", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(resp.status, 200);
+  const body = await resp.json();
+  assert.equal(body.features[0].kind, "footpath");
+  assert.ok(calls > 1);
+});
+
 test("/api/stations and boards require passphrase and forward to railinfo", async () => {
   const calls = [];
   const handler = createWorkerHandler({

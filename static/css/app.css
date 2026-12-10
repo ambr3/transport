@@ -565,8 +565,7 @@ html[data-theme="dark"] .map-tiles {
 .map-controls {
   position: absolute;
   left: max(12px, env(safe-area-inset-left));
-  /* Clear a wrapped footer row (two attribution pills) so +/−/UK stay tappable. */
-  bottom: calc(84px + env(safe-area-inset-bottom));
+  bottom: max(8px, env(safe-area-inset-bottom));
   z-index: 16;
   display: flex;
   flex-direction: column;
@@ -791,11 +790,12 @@ html[data-theme="dark"] .map-tiles {
   right: max(10px, env(safe-area-inset-right));
   bottom: max(6px, env(safe-area-inset-bottom));
   z-index: 15;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  /* Left column is reserved for + / − / UK so the credit line cannot cover them. */
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: end;
+  justify-items: start;
+  gap: 6px 8px;
   pointer-events: none;
 }
 
@@ -813,6 +813,7 @@ html[data-theme="dark"] .map-tiles {
 }
 
 .attribution {
+  grid-column: 2;
   max-width: min(100%, 520px);
   white-space: normal;
 }
@@ -824,7 +825,8 @@ html[data-theme="dark"] .map-tiles {
 }
 
 .site-credits {
-  white-space: nowrap;
+  grid-column: 2;
+  white-space: normal;
 }
 
 .site-credits a {

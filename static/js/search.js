@@ -149,6 +149,20 @@
    * Unified search over loaded vehicles and the local UK places gazetteer.
    * Returns up to maxResults items sorted by relevance (vehicles first on ties).
    */
+  function stationLookupQuery(rawQuery) {
+    var q = String(rawQuery || "").trim();
+    var n = normalizeText(q);
+    if (!n) return q;
+    for (var i = 0; i < UK_PLACES.length; i++) {
+      var p = UK_PLACES[i];
+      if (!p || p.kind !== "Station") continue;
+      if (normalizeText(p.name) !== n) continue;
+      var code = String(p.code || "").trim().toUpperCase();
+      if (/^[A-Z]{3}$/.test(code)) return code;
+    }
+    return q;
+  }
+
   function searchAll(rawQuery, vehicles, places, maxResults) {
     var q = normalizeText(rawQuery);
     if (!q) return [];
@@ -278,6 +292,7 @@
     isAllActive: isAllActive,
     activeModesList: activeModesList,
     toggleMode: toggleMode,
+    stationLookupQuery: stationLookupQuery,
     searchAll: searchAll,
     pruneRecents: pruneRecents,
     recordRecent: recordRecent

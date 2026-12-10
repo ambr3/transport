@@ -94,7 +94,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
     removeItem(k) { delete this._v[k]; },
   };
   const cacheMock = {
-    keys: async () => ["seclusa-transport-v0.2.9", "seclusaweather-v0.9.18"],
+    keys: async () => ["seclusa-transport-v0.2.10", "seclusaweather-v0.9.18"],
     delete: async (k) => { deletedCaches.push(k); return true; },
   };
   const { Store } = load("store.js", { localStorage: storage, caches: cacheMock });
@@ -110,7 +110,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
   assert.equal(storage.getItem("seclusa.transport.settings"), null);
   assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
-  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.9"]);
+  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.10"]);
 });
 
 test("map view is remembered and junk is ignored", () => {
@@ -364,8 +364,12 @@ test("path normalizer and zoom gate accept PRoW and cycle features", () => {
   assert.equal(features[0].kind, "bridleway");
   assert.equal(features[1].network, "ncn");
   assert.equal(
-    TransportPaths.canFetch(11, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    TransportPaths.canFetch(10, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
     false
+  );
+  assert.equal(
+    TransportPaths.canFetch(11, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    true
   );
   assert.equal(
     TransportPaths.canFetch(13, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
@@ -528,6 +532,10 @@ test("unified search matches active vehicles and local UK places", () => {
 
   const byPlace = TransportSearch.searchAll("LHR", sampleVehicles);
   assert.ok(byPlace.some((r) => r.kind === "place" && r.id === "place-lhr"));
+
+  assert.equal(TransportSearch.stationLookupQuery("Edinburgh Waverley"), "EDB");
+  assert.equal(TransportSearch.stationLookupQuery("London Paddington"), "PAD");
+  assert.equal(TransportSearch.stationLookupQuery("Edinburgh"), "Edinburgh");
 });
 
 test("recent searches automatically expire after 3 days", () => {
