@@ -81,11 +81,16 @@
       var item = raw[i];
       if (!item || typeof item !== "object") continue;
       var st = statusPlain(item);
+      var platform = item.live_platform != null && String(item.live_platform).trim() !== ""
+        ? item.live_platform
+        : item.sched_platform;
+      var platformS = platform != null && String(platform).trim() !== "" ? String(platform).trim() : null;
       var timeS = formatHhmm(item.public_dep || item.etd || item.eta);
       rows.push({
         id: String(item.live_train_id || item.signalling_id || (timeS + "-" + (item.destination || ""))),
         time: timeS,
         expected: formatHhmm(item.etd || item.eta) || null,
+        platform: platformS,
         destination: String(item.destination || "").trim() || null,
         origin: String(item.origin || "").trim() || null,
         operator: String(item.operator || "").trim() || null,

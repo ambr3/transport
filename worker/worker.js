@@ -116,6 +116,10 @@ export function normalizeBoardPayload(payload, fallbackKind) {
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const st = boardStatusPlain(item);
+    let platform = item.live_platform;
+    if (platform == null || String(platform).trim() === "") platform = item.sched_platform;
+    const platformS =
+      platform != null && String(platform).trim() !== "" ? String(platform).trim() : null;
     const timeS = formatBoardHhmm(item.public_dep || item.etd || item.eta);
     rows.push({
       id: String(
@@ -123,6 +127,7 @@ export function normalizeBoardPayload(payload, fallbackKind) {
       ),
       time: timeS,
       expected: formatBoardHhmm(item.etd || item.eta) || null,
+      platform: platformS,
       destination: String(item.destination || "").trim() || null,
       origin: String(item.origin || "").trim() || null,
       operator: String(item.operator || "").trim() || null,

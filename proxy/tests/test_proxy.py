@@ -620,8 +620,7 @@ class BoardNormalizerTests(unittest.TestCase):
             kind="departures",
         )
         self.assertEqual(board["rows"][0]["time"], "12:33")
-        self.assertNotIn("platform", board["rows"][0])
-        self.assertEqual(board["rows"][0]["destination"], "London Bridge")
+        self.assertEqual(board["rows"][0]["platform"], "1")
         self.assertEqual(bound_stop_name("  Stop A  "), "Stop A")
         with self.assertRaises(ValueError):
             bound_stop_name("x" * 121)

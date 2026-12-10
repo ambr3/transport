@@ -963,6 +963,7 @@
       addField(dl, "Last report", f.lastTimingPoint, { wide: true });
       addField(dl, "Next point", f.nextTimingPoint, { wide: true });
       addField(dl, "Headcode", f.headcode);
+      addField(dl, "Platform", f.platform);
       addField(dl, "Est. speed", typeof f.speedMph === "number" ? f.speedMph + " mph" : null);
       addField(dl, "Heading", typeof v.heading === "number" ? formatHeading(v.heading) : null);
       addField(dl, "Service ID", f.serviceId);
@@ -1556,6 +1557,11 @@
         line.className = "board-row-line";
         line.textContent = row.line || "?";
         item.appendChild(line);
+      } else {
+        var plat = document.createElement("div");
+        plat.className = "board-row-platform";
+        plat.textContent = row.platform || "—";
+        item.appendChild(plat);
       }
       list.appendChild(item);
     });
