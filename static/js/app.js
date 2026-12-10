@@ -1855,6 +1855,44 @@
     }
   }
 
+  function detachGateInput() {
+    var input = $("gate-input");
+    if (!input) return;
+    input.value = "";
+    if (input.parentNode) input.parentNode.removeChild(input);
+  }
+
+  function ensureGateInput() {
+    var existing = $("gate-input");
+    if (existing) return existing;
+    var field = $("gate-field");
+    var unlockBtn = $("btn-gate-unlock");
+    if (!field) return null;
+
+    var input = document.createElement("input");
+    input.type = "password";
+    input.id = "gate-input";
+    input.className = "gate-input";
+    input.placeholder = "Enter passphrase";
+    input.setAttribute("autocomplete", "off");
+    input.setAttribute("autocapitalize", "off");
+    input.setAttribute("autocorrect", "off");
+    input.setAttribute("spellcheck", "false");
+    input.setAttribute("data-1p-ignore", "true");
+    input.setAttribute("data-lpignore", "true");
+    input.setAttribute("data-bwignore", "true");
+    input.setAttribute("data-form-type", "other");
+    input.addEventListener("keydown", function (ev) {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        verifyAndUnlock();
+      }
+    });
+    if (unlockBtn) field.insertBefore(input, unlockBtn);
+    else field.appendChild(input);
+    return input;
+  }
+
   function showGate(errorMessage) {
     state.locked = true;
     stopPolling();
@@ -1873,7 +1911,7 @@
     if (lockBtn) lockBtn.hidden = true;
 
     var gate = $("passphrase-gate");
-    var input = $("gate-input");
+    var input = ensureGateInput();
     var unlockBtn = $("btn-gate-unlock");
     if (gate) gate.hidden = false;
 
@@ -1885,11 +1923,7 @@
     }
 
     if (input) {
-      // Restore a real password field only while the gate is open.
       input.disabled = false;
-      input.type = "password";
-      input.name = "transport-shared-access";
-      input.setAttribute("autocomplete", "off");
       input.value = "";
     }
     if (unlockBtn) {
@@ -1906,17 +1940,9 @@
     var shell = document.querySelector(".app-shell");
     if (shell) shell.inert = false;
     var gate = $("passphrase-gate");
-    var input = $("gate-input");
     if (gate) gate.hidden = true;
-    if (input) {
-      input.value = "";
-      // Phones treat any leftover type=password as a login form and then offer
-      // the password manager on the map search box. Demote it after unlock.
-      input.type = "text";
-      input.removeAttribute("name");
-      input.disabled = true;
-      input.setAttribute("autocomplete", "off");
-    }
+    // Drop the password control entirely so search is not paired as a login form.
+    detachGateInput();
     setGateError("");
     var lockBtn = $("btn-lock");
     if (lockBtn) lockBtn.hidden = !IS_REMOTE;
@@ -2159,11 +2185,14 @@
 
     // Unified search bar
     var searchInput = $("search-input");
-    // readonly until focus stops iOS/Android password managers treating search as a login.
+    // Lift readonly on pointer/touch *before* focus — iOS decides autofill at focus time.
+    function armSearchInput() {
+      if (searchInput.hasAttribute("readonly")) searchInput.removeAttribute("readonly");
+    }
+    searchInput.addEventListener("touchstart", armSearchInput, { passive: true });
+    searchInput.addEventListener("pointerdown", armSearchInput);
     searchInput.addEventListener("focus", function () {
-      if (searchInput.hasAttribute("readonly")) {
-        searchInput.removeAttribute("readonly");
-      }
+      armSearchInput();
       renderSearchDropdown();
     });
     searchInput.addEventListener("blur", function () {
@@ -2224,16 +2253,6 @@
     var gateUnlockBtn = $("btn-gate-unlock");
     if (gateUnlockBtn) {
       gateUnlockBtn.addEventListener("click", verifyAndUnlock);
-    }
-
-    var gateInput = $("gate-input");
-    if (gateInput) {
-      gateInput.addEventListener("keydown", function (ev) {
-        if (ev.key === "Enter") {
-          ev.preventDefault();
-          verifyAndUnlock();
-        }
-      });
     }
 
     document.querySelectorAll("[data-close-sheet]").forEach(function (btn) {
