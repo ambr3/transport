@@ -6,6 +6,16 @@ https://ambr3.github.io/transport/
 
 Type a place name. The app does not use where you are standing. Turn a button on only when you want that thing. It asks you first before it looks up a named station or bus stop.
 
+## Friends and family for now
+
+Right now this app is for friends and family. That is why there is a shared password on the page. It is not a private account of your own — just a lock so the live map is not open to everyone yet.
+
+If you are really interested, email me for the password: [ambr3@dav3.mailer.me](mailto:ambr3@dav3.mailer.me)
+
+## Licence
+
+GPL-3.0. See [LICENSE.txt](LICENSE.txt).
+
 ## Privacy
 
 Nothing is looked up until you tap a button.
@@ -53,12 +63,8 @@ https://www.nationalrail.co.uk/
 
 Network Rail’s feeds use the Open Government Licence line above. They also say this app must not be called official, and must not use their logo.
 
-This app’s own code is free to read and share ([GPL-3.0](LICENSE.txt)).
-
 ## Please remember
 
 Do not use this app to find your way. It is not an official service. The information can be wrong or late. Check the real screen and the real signs.
-
-One shared password can sit in front of the page for now. Anyone you give that password to can open the app. It is not a private login of your own. If the password is taken off later, the page opens straight away for anyone who visits it.
 
 Built as a hobby. Not professionally checked. Use it at your own risk.
