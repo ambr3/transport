@@ -628,7 +628,6 @@
     var Feeds = window.TransportFeeds;
     var sourceName = Feeds.BUSTIMES_SOURCE_NAME;
     var minZoom = typeof CFG.remoteBusMinZoom === "number" ? CFG.remoteBusMinZoom : 10;
-    var busUrlBase = CFG.remoteBusUrl || "https://bustimes.org/vehicles.json";
     var slot = remoteCache.bus;
 
     if (!view || view.zoom < minZoom) {
@@ -637,6 +636,15 @@
         vehicles: [],
         fetchedAt: null,
         source: { name: sourceName, live: true, standIn: false, error: "Zoom in to view live buses" }
+      });
+    }
+
+    if (!WORKER_URL) {
+      return Promise.resolve({
+        mode: "bus",
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: "Worker URL not configured" }
       });
     }
 
@@ -656,23 +664,30 @@
       });
     }
 
-    var url = busUrlBase +
-      "?xmin=" + encodeURIComponent(bbox.west.toFixed(4)) +
-      "&ymin=" + encodeURIComponent(bbox.south.toFixed(4)) +
-      "&xmax=" + encodeURIComponent(bbox.east.toFixed(4)) +
-      "&ymax=" + encodeURIComponent(bbox.north.toFixed(4));
+    var url = WORKER_URL + "/api/buses"
+      + "?xmin=" + encodeURIComponent(bbox.west.toFixed(4))
+      + "&ymin=" + encodeURIComponent(bbox.south.toFixed(4))
+      + "&xmax=" + encodeURIComponent(bbox.east.toFixed(4))
+      + "&ymax=" + encodeURIComponent(bbox.north.toFixed(4));
 
     return window.fetch(url, {
       method: "GET",
       cache: "no-store",
       credentials: "omit",
       referrerPolicy: "no-referrer",
+      headers: authHeaders(),
       signal: signal
     }).then(function (resp) {
+      if (resp.status === 401) {
+        var authErr = new Error("Passphrase rejected");
+        authErr.code = "AUTH_FAILED";
+        throw authErr;
+      }
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       return resp.json();
     }).then(function (raw) {
-      var parsed = Feeds.parseBustimesPayload(raw, { sourceName: sourceName, nowMs: Date.now() });
+      var list = raw && Array.isArray(raw.vehicles) ? raw.vehicles : (Array.isArray(raw) ? raw : []);
+      var parsed = Feeds.parseBustimesPayload(list, { sourceName: sourceName, nowMs: Date.now() });
       var iso = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
       var sourceInfo = { name: sourceName, live: true, standIn: false };
       slot.vehicles = parsed;
@@ -682,7 +697,7 @@
       slot.source = sourceInfo;
       return { mode: "bus", vehicles: parsed, fetchedAt: iso, source: sourceInfo };
     }).catch(function (err) {
-      if (err && err.name === "AbortError") throw err;
+      if (err && (err.name === "AbortError" || err.code === "AUTH_FAILED")) throw err;
       if (slot.ts && slot.bboxKey === key && (Date.now() - slot.ts) < 300000) {
         return {
           mode: "bus",
@@ -948,7 +963,6 @@
       addField(dl, "Last report", f.lastTimingPoint, { wide: true });
       addField(dl, "Next point", f.nextTimingPoint, { wide: true });
       addField(dl, "Headcode", f.headcode);
-      addField(dl, "Platform", f.platform);
       addField(dl, "Est. speed", typeof f.speedMph === "number" ? f.speedMph + " mph" : null);
       addField(dl, "Heading", typeof v.heading === "number" ? formatHeading(v.heading) : null);
       addField(dl, "Service ID", f.serviceId);
@@ -1542,11 +1556,6 @@
         line.className = "board-row-line";
         line.textContent = row.line || "?";
         item.appendChild(line);
-      } else {
-        var plat = document.createElement("div");
-        plat.className = "board-row-platform";
-        plat.textContent = row.platform || "—";
-        item.appendChild(plat);
       }
       list.appendChild(item);
     });
@@ -1595,9 +1604,14 @@
       var atco = boardState.atco;
       var stopName = boardState.name || "";
       if (IS_REMOTE) {
-        var busUrl = (CFG.remoteBusUrl || "https://bustimes.org/vehicles.json").replace(/\/vehicles\.json$/, "")
-          + "/stops/" + encodeURIComponent(atco) + "/times.json";
-        req = fetchJson(busUrl).then(function (raw) {
+        var busUrl = boardApiUrl("/api/bus-stop/" + encodeURIComponent(atco) + "/times"
+          + (stopName ? ("?name=" + encodeURIComponent(stopName)) : ""));
+        if (!busUrl) {
+          setBoardStatus("Board helper is not configured.");
+          boardState.loading = false;
+          return;
+        }
+        req = fetchJson(busUrl, { headers: authHeaders() }).then(function (raw) {
           return Boards.normalizeBusTimes(raw, atco, stopName);
         });
       } else {
@@ -1743,14 +1757,18 @@
     toast("Looking up bus stops…");
     var req;
     if (IS_REMOTE) {
-      var busBase = (CFG.remoteBusUrl || "https://bustimes.org/vehicles.json").replace(/\/vehicles\.json$/, "");
-      var url = busBase + "/stops.json"
-        + "?xmin=" + encodeURIComponent(bbox.west.toFixed(5))
-        + "&ymin=" + encodeURIComponent(bbox.south.toFixed(5))
-        + "&xmax=" + encodeURIComponent(bbox.east.toFixed(5))
-        + "&ymax=" + encodeURIComponent(bbox.north.toFixed(5));
-      req = fetchJson(url).then(function (raw) {
-        return window.TransportBoards.normalizeBusStops(raw);
+      var url = boardApiUrl("/api/bus-stops"
+        + "?west=" + encodeURIComponent(bbox.west.toFixed(5))
+        + "&south=" + encodeURIComponent(bbox.south.toFixed(5))
+        + "&east=" + encodeURIComponent(bbox.east.toFixed(5))
+        + "&north=" + encodeURIComponent(bbox.north.toFixed(5)));
+      if (!url) {
+        toast("Bus stop lookup needs the helper");
+        return;
+      }
+      req = fetchJson(url, { headers: authHeaders() }).then(function (raw) {
+        var rows = raw && Array.isArray(raw.stops) ? raw.stops : raw;
+        return window.TransportBoards.normalizeBusStops(rows);
       });
     } else {
       var local = "./api/bus-stops"

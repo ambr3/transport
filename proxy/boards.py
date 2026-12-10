@@ -130,10 +130,6 @@ def normalize_board(payload: Any, *, kind: str) -> dict[str, Any]:
         if not isinstance(item, dict):
             continue
         status_text, cancelled, late_min = _status_plain(item)
-        platform = item.get("live_platform")
-        if platform is None or platform == "":
-            platform = item.get("sched_platform")
-        platform_s = str(platform).strip() if platform is not None and str(platform).strip() else None
         time_s = _format_hhmm(item.get("public_dep") or item.get("etd") or item.get("eta"))
         expected = _format_hhmm(item.get("etd") or item.get("eta")) or None
         dest = str(item.get("destination") or "").strip() or None
@@ -143,7 +139,6 @@ def normalize_board(payload: Any, *, kind: str) -> dict[str, Any]:
             "id": str(item.get("live_train_id") or item.get("signalling_id") or f"{time_s}-{dest}"),
             "time": time_s,
             "expected": expected,
-            "platform": platform_s,
             "destination": dest,
             "origin": origin,
             "operator": operator,

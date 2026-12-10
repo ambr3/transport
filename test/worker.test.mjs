@@ -166,6 +166,49 @@ test("/api/paths requires passphrase and returns normalized Overpass features", 
   assert.equal(calls, 1);
 });
 
+test("/api/buses requires passphrase and returns bustimes vehicles", async () => {
+  let calls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls += 1;
+      assert.match(String(url), /bustimes\.org\/vehicles\.json/);
+      return new Response(
+        JSON.stringify([
+          {
+            id: 1,
+            coordinates: [0.1, 50.97],
+            datetime: "2026-12-10T12:00:00+00:00",
+            destination: "Town",
+            service: { line_name: "31" },
+            vehicle: { name: "Bus 1" },
+          },
+        ]),
+        { status: 200 }
+      );
+    },
+  });
+
+  const denied = await handler(
+    new Request("https://worker.example.workers.dev/api/buses?xmin=0.08&ymin=50.95&xmax=0.15&ymax=51", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong" },
+    }),
+    ENV
+  );
+  assert.equal(denied.status, 401);
+  assert.equal(calls, 0);
+
+  const ok = await handler(
+    new Request("https://worker.example.workers.dev/api/buses?xmin=0.08&ymin=50.95&xmax=0.15&ymax=51", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.vehicles[0].destination, "Town");
+  assert.equal(calls, 1);
+});
+
 test("/api/paths skips HTML Overpass replies and tries the next mirror", async () => {
   const calls = [];
   const handler = createWorkerHandler({

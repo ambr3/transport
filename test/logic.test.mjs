@@ -94,7 +94,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
     removeItem(k) { delete this._v[k]; },
   };
   const cacheMock = {
-    keys: async () => ["seclusa-transport-v0.2.6", "seclusaweather-v0.9.18"],
+    keys: async () => ["seclusa-transport-v0.2.7", "seclusaweather-v0.9.18"],
     delete: async (k) => { deletedCaches.push(k); return true; },
   };
   const { Store } = load("store.js", { localStorage: storage, caches: cacheMock });
@@ -110,7 +110,7 @@ test("clearAll removes only this app's keys and preserves foreign keys", async (
   assert.equal(storage.getItem("seclusa.transport.settings"), null);
   assert.equal(storage.getItem("seclusa.settings"), "{}");
   assert.equal(storage.getItem("somebody.elses.key"), "keep me");
-  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.6"]);
+  assert.deepEqual(deletedCaches, ["seclusa-transport-v0.2.7"]);
 });
 
 test("map view is remembered and junk is ignored", () => {
@@ -293,7 +293,7 @@ test("board normalizers parse railinfo stations/boards and bustimes stops/times"
   assert.equal(TransportBoards.validateAtco("bad/id"), null);
   assert.equal(TransportBoards.validateAtco("../escape"), null);
 
-  assert.equal(board.rows[0].platform, "1");
+  assert.equal(board.rows[0].platform, undefined);
   assert.equal(board.rows[0].statusText, "On time");
   assert.equal(board.rows[1].cancelled, true);
 

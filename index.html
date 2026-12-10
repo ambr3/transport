@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.2.6">
+  <meta name="version" content="0.2.7">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -21,11 +21,11 @@
     Strict CSP:
       - Local proxy mode (proxy/server.py) sends an even tighter HTTP CSP header
         with same-origin 'self' only.
-      - GitHub Pages mode allows direct OpenStreetMap tiles, bustimes.org buses,
-        and your passphrase-gated Cloudflare Worker (*.workers.dev).
+      - GitHub Pages mode allows direct OpenStreetMap tiles and the passphrase-gated
+        Cloudflare Worker (*.workers.dev) for live feeds.
     No inline scripts, no inline styles, no third-party scripts or trackers.
   -->
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'none'; connect-src 'self' https://bustimes.org https://seclusa-transport-proxy.ambr3.workers.dev; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: https://tile.openstreetmap.org; font-src 'none'; connect-src 'self' https://seclusa-transport-proxy.ambr3.workers.dev; media-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; child-src 'none'; manifest-src 'self'; worker-src 'self'">
 
   <title>Seclusa Transport</title>
 
@@ -199,7 +199,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.2.6</span>
+      · <span id="app-version">v0.2.7</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -327,7 +327,7 @@
           <strong id="source-bus-title">Buses and bus stops — bustimes.org</strong>
           <span class="source-licence" id="source-bus-licence">Government open data</span>
         </div>
-        <p class="source-desc" id="source-bus-desc">UK government bus data, shown by bustimes.org. They can see the area on the map, and the stop if you ask for times. The app asks you first before a named stop.</p>
+        <p class="source-desc" id="source-bus-desc">UK government bus data, shown via bustimes.org through the app helper. The helper asks for the area on the map, and the stop if you ask for times. The app asks you first before a named stop.</p>
         <p class="source-credit" id="source-bus-credit">Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener noreferrer">Open Government Licence v3.0</a>.</p>
         <p class="source-credit">The information has been taken from the bus open data digital service internet site.</p>
         <p class="source-credit">While the Secretary of State strives to preserve the integrity and quality of information on the bus open data digital service internet site, the Secretary of State cannot warrant the accuracy or quality of the information on the site.</p>

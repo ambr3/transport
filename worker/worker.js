@@ -25,6 +25,9 @@ const ADSB_UK_URL = "https://api.adsb.lol/v2/point/54.0/-2.2/250";
 const RAILINFO_GB_URL = "https://api.railinfo.uk/map/trains";
 const RAILINFO_STATIONS_URL = "https://api.railinfo.uk/stations";
 const RAILINFO_BOARD_URL = "https://api.railinfo.uk/boards";
+const BUSTIMES_VEHICLES_URL = "https://bustimes.org/vehicles.json";
+const BUSTIMES_STOPS_URL = "https://bustimes.org/stops.json";
+const BUSTIMES_TIMES_URL = "https://bustimes.org/stops";
 const OVERPASS_URLS = [
   "https://overpass-api.de/api/interpreter",
   "https://lz4.overpass-api.de/api/interpreter",
@@ -40,6 +43,8 @@ const MAX_PATH_COORDS = 400;
 const MAX_PATHS_BBOX_AREA = 0.08;
 const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
 const CRS_RE = /^[A-Za-z]{3}$/;
+const ATCO_RE = /^[A-Za-z0-9:_-]{1,64}$/;
+const MAX_BUS_BBOX_AREA = 0.15;
 
 const LOOKUP_WINDOW_MS = 60 * 1000;
 const LOOKUP_MAX_PER_WINDOW = 45;
@@ -111,10 +116,6 @@ export function normalizeBoardPayload(payload, fallbackKind) {
   for (const item of raw) {
     if (!item || typeof item !== "object") continue;
     const st = boardStatusPlain(item);
-    let platform = item.live_platform;
-    if (platform == null || String(platform).trim() === "") platform = item.sched_platform;
-    const platformS =
-      platform != null && String(platform).trim() !== "" ? String(platform).trim() : null;
     const timeS = formatBoardHhmm(item.public_dep || item.etd || item.eta);
     rows.push({
       id: String(
@@ -122,7 +123,6 @@ export function normalizeBoardPayload(payload, fallbackKind) {
       ),
       time: timeS,
       expected: formatBoardHhmm(item.etd || item.eta) || null,
-      platform: platformS,
       destination: String(item.destination || "").trim() || null,
       origin: String(item.origin || "").trim() || null,
       operator: String(item.operator || "").trim() || null,
@@ -649,6 +649,9 @@ export function createWorkerHandler(deps = {}) {
     const lookupPath =
       url.pathname === "/api/stations" ||
       url.pathname === "/api/paths" ||
+      url.pathname === "/api/buses" ||
+      url.pathname === "/api/bus-stops" ||
+      /^\/api\/bus-stop\/[^/]+\/times$/.test(url.pathname) ||
       /^\/api\/boards\/[A-Za-z]{3}\/(departures|arrivals)$/.test(url.pathname);
     if (lookupPath) {
       const lk = clientKey(request);
@@ -736,6 +739,139 @@ export function createWorkerHandler(deps = {}) {
         return jsonResponse(board, 200, cors);
       } catch (err) {
         const msg = err && err.message ? err.message : "Board lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    if (url.pathname === "/api/buses") {
+      const xmin = Number(url.searchParams.get("xmin"));
+      const ymin = Number(url.searchParams.get("ymin"));
+      const xmax = Number(url.searchParams.get("xmax"));
+      const ymax = Number(url.searchParams.get("ymax"));
+      if (
+        ![xmin, ymin, xmax, ymax].every((n) => Number.isFinite(n)) ||
+        !(ymin < ymax && xmin < xmax) ||
+        ymin < -90 ||
+        ymax > 90 ||
+        xmin < -180 ||
+        xmax > 180
+      ) {
+        return jsonResponse({ ok: false, error: "Invalid bbox" }, 400, cors);
+      }
+      const area = (ymax - ymin) * (xmax - xmin);
+      if (area <= 0 || area > MAX_BUS_BBOX_AREA) {
+        return jsonResponse({ ok: false, error: "Zoom in to view live buses" }, 400, cors);
+      }
+      try {
+        const upstreamUrl =
+          `${BUSTIMES_VEHICLES_URL}?xmin=${xmin.toFixed(4)}&ymin=${ymin.toFixed(4)}` +
+          `&xmax=${xmax.toFixed(4)}&ymax=${ymax.toFixed(4)}`;
+        const upstream = await fetchChecked(
+          fetchImpl,
+          upstreamUrl,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        const vehicles = Array.isArray(parsed) ? parsed : [];
+        return jsonResponse({ vehicles, source: "bustimes.org", count: vehicles.length }, 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Bus lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    if (url.pathname === "/api/bus-stops") {
+      const west = Number(url.searchParams.get("west"));
+      const south = Number(url.searchParams.get("south"));
+      const east = Number(url.searchParams.get("east"));
+      const north = Number(url.searchParams.get("north"));
+      if (
+        ![west, south, east, north].every((n) => Number.isFinite(n)) ||
+        !(south < north && west < east) ||
+        south < -90 ||
+        north > 90 ||
+        west < -180 ||
+        east > 180
+      ) {
+        return jsonResponse({ ok: false, error: "Invalid bbox" }, 400, cors);
+      }
+      const area = (north - south) * (east - west);
+      if (area <= 0 || area > MAX_BUS_BBOX_AREA) {
+        return jsonResponse({ ok: false, error: "Bus stop search area is too large — zoom in" }, 400, cors);
+      }
+      try {
+        const upstreamUrl =
+          `${BUSTIMES_STOPS_URL}?xmin=${west.toFixed(5)}&ymin=${south.toFixed(5)}` +
+          `&xmax=${east.toFixed(5)}&ymax=${north.toFixed(5)}`;
+        const upstream = await fetchChecked(
+          fetchImpl,
+          upstreamUrl,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        return jsonResponse({ stops: parsed, source: "bustimes.org" }, 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Bus stop search failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    const busTimesMatch = url.pathname.match(/^\/api\/bus-stop\/([^/]+)\/times$/);
+    if (busTimesMatch) {
+      const atco = decodeURIComponent(busTimesMatch[1] || "").trim();
+      if (!ATCO_RE.test(atco) || atco.includes("..") || atco.includes("/")) {
+        return jsonResponse({ ok: false, error: "Invalid bus stop code" }, 400, cors);
+      }
+      try {
+        const upstream = await fetchChecked(
+          fetchImpl,
+          `${BUSTIMES_TIMES_URL}/${encodeURIComponent(atco)}/times.json`,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const name = (url.searchParams.get("name") || "").trim();
+          if (name && name.length <= 120 && !parsed.name) parsed.name = name;
+        }
+        return jsonResponse(parsed, 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Bus times lookup failed";
         return jsonResponse({ ok: false, error: msg }, 502, cors);
       }
     }

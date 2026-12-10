@@ -24,7 +24,7 @@ The map and the live dots come from other free websites. When a button is on, th
 
 - **Map and paths** — OpenStreetMap. They can see which part of the map you are looking at.
 - **Planes** — adsb.lol. A wide picture of planes over the UK, not the town name on your screen. Not for flying.
-- **Buses and bus stops** — bustimes.org, using UK government bus data. They can see the area on the map, and the stop if you ask for times.
+- **Buses and bus stops** — bustimes.org, using UK government bus data, through the app helper. The helper asks for the area on the map, and the stop if you ask for times.
 - **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. Check the real board.
 
 ## Credits, in the words they ask for
