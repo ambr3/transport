@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.2.10">
+  <meta name="version" content="0.2.11">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -96,9 +96,17 @@
           type="search"
           id="search-input"
           class="search-input"
+          name="transport-place-search"
           placeholder="Search flight, bus, train, station, or airport…"
           autocomplete="off"
+          autocorrect="off"
+          autocapitalize="none"
           spellcheck="false"
+          enterkeyhint="search"
+          inputmode="search"
+          data-1p-ignore
+          data-lpignore="true"
+          data-form-type="other"
           aria-autocomplete="list"
           aria-controls="search-results"
           aria-expanded="false"
@@ -199,7 +207,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.2.10</span>
+      · <span id="app-version">v0.2.11</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -391,10 +399,15 @@
         type="password"
         id="gate-input"
         class="gate-input"
+        name="transport-shared-access"
         placeholder="Enter passphrase"
-        autocomplete="current-password"
+        autocomplete="off"
         autocapitalize="off"
+        autocorrect="off"
         spellcheck="false"
+        data-1p-ignore
+        data-lpignore="true"
+        data-form-type="other"
       >
       <button type="button" class="btn btn--accent" id="btn-gate-unlock">Agree</button>
     </div>

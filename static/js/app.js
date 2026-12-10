@@ -1891,7 +1891,12 @@
     var gate = $("passphrase-gate");
     var input = $("gate-input");
     if (gate) gate.hidden = true;
-    if (input) input.value = "";
+    if (input) {
+      input.value = "";
+      // Keep the password field out of mobile password managers once the map is open.
+      input.disabled = true;
+      input.setAttribute("autocomplete", "off");
+    }
     setGateError("");
     var lockBtn = $("btn-lock");
     if (lockBtn) lockBtn.hidden = !IS_REMOTE;
