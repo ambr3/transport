@@ -1885,7 +1885,11 @@
     }
 
     if (input) {
+      // Restore a real password field only while the gate is open.
       input.disabled = false;
+      input.type = "password";
+      input.name = "transport-shared-access";
+      input.setAttribute("autocomplete", "off");
       input.value = "";
     }
     if (unlockBtn) {
@@ -1906,7 +1910,10 @@
     if (gate) gate.hidden = true;
     if (input) {
       input.value = "";
-      // Keep the password field out of mobile password managers once the map is open.
+      // Phones treat any leftover type=password as a login form and then offer
+      // the password manager on the map search box. Demote it after unlock.
+      input.type = "text";
+      input.removeAttribute("name");
       input.disabled = true;
       input.setAttribute("autocomplete", "off");
     }
@@ -2152,7 +2159,16 @@
 
     // Unified search bar
     var searchInput = $("search-input");
-    searchInput.addEventListener("focus", renderSearchDropdown);
+    // readonly until focus stops iOS/Android password managers treating search as a login.
+    searchInput.addEventListener("focus", function () {
+      if (searchInput.hasAttribute("readonly")) {
+        searchInput.removeAttribute("readonly");
+      }
+      renderSearchDropdown();
+    });
+    searchInput.addEventListener("blur", function () {
+      if (!searchInput.value) searchInput.setAttribute("readonly", "readonly");
+    });
     searchInput.addEventListener("input", renderSearchDropdown);
     searchInput.addEventListener("keydown", function (ev) {
       if (ev.key === "ArrowDown") {

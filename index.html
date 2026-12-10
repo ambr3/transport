@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.2.12">
+  <meta name="version" content="0.3.0">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -93,20 +93,23 @@
       <div class="search-wrap" id="search-wrap">
         <label class="sr-only" for="search-input">Search for a flight, bus, train, station, or UK place</label>
         <input
-          type="search"
+          type="text"
           id="search-input"
           class="search-input"
-          name="transport-place-search"
+          name="q"
           placeholder="Search flight, bus, train, station, or airport…"
-          autocomplete="off"
+          autocomplete="one-time-code"
           autocorrect="off"
           autocapitalize="none"
           spellcheck="false"
           enterkeyhint="search"
           inputmode="search"
+          readonly
           data-1p-ignore
           data-lpignore="true"
+          data-bwignore
           data-form-type="other"
+          role="searchbox"
           aria-autocomplete="list"
           aria-controls="search-results"
           aria-expanded="false"
@@ -207,7 +210,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.2.12</span>
+      · <span id="app-version">v0.3.0</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -407,6 +410,7 @@
         spellcheck="false"
         data-1p-ignore
         data-lpignore="true"
+        data-bwignore
         data-form-type="other"
       >
       <button type="button" class="btn btn--accent" id="btn-gate-unlock">Agree</button>
