@@ -276,13 +276,84 @@
     }
   }
 
+  function clearHudPopoverPlacement(card) {
+    if (!card) return;
+    card.style.position = "";
+    card.style.left = "";
+    card.style.top = "";
+    card.style.right = "";
+    card.style.bottom = "";
+    card.style.width = "";
+    card.style.maxWidth = "";
+    card.style.maxHeight = "";
+    card.style.overflowY = "";
+    card.style.margin = "";
+    card.style.zIndex = "";
+  }
+
+  function placeHudPopover(card, fab) {
+    if (!card || !fab || card.hidden) return;
+    var vv = window.visualViewport;
+    var viewW = vv && typeof vv.width === "number" ? vv.width : window.innerWidth;
+    var viewH = vv && typeof vv.height === "number" ? vv.height : window.innerHeight;
+    // fixed + getBoundingClientRect: convert visual → layout coords via offset*.
+    var viewLeft = vv && typeof vv.offsetLeft === "number" ? vv.offsetLeft : 0;
+    var viewTop = vv && typeof vv.offsetTop === "number" ? vv.offsetTop : 0;
+    var pad = 8;
+    var fabRect = fab.getBoundingClientRect();
+    var fabLeft = fabRect.left + viewLeft;
+    var fabRight = fabRect.right + viewLeft;
+    var fabTop = fabRect.top + viewTop;
+    var fabBottom = fabRect.bottom + viewTop;
+    var preferRight = !!(fab.closest && fab.closest(".layers-float"));
+
+    card.style.position = "fixed";
+    card.style.zIndex = "40";
+    card.style.right = "auto";
+    card.style.bottom = "auto";
+    card.style.margin = "0";
+    card.style.overflowY = "auto";
+
+    var maxW = Math.max(140, Math.min(300, viewW - pad * 2));
+    var maxH = Math.max(100, viewH - pad * 2);
+    card.style.width = maxW + "px";
+    card.style.maxWidth = maxW + "px";
+    card.style.maxHeight = maxH + "px";
+
+    var cardRect = card.getBoundingClientRect();
+    var cardH = Math.min(cardRect.height || 160, maxH);
+    var left = preferRight ? fabRight - maxW : fabLeft;
+    left = Math.max(viewLeft + pad, Math.min(left, viewLeft + viewW - maxW - pad));
+    var top = fabBottom + 6;
+    if (top + cardH > viewTop + viewH - pad) {
+      top = fabTop - cardH - 6;
+    }
+    top = Math.max(viewTop + pad, Math.min(top, viewTop + viewH - cardH - pad));
+
+    card.style.left = left + "px";
+    card.style.top = top + "px";
+  }
+
+  function syncOpenHudPopovers() {
+    var layers = $("layers-card");
+    var menu = $("menu-card");
+    if (layers && !layers.hidden) placeHudPopover(layers, $("btn-layers"));
+    if (menu && !menu.hidden) placeHudPopover(menu, $("btn-menu"));
+  }
+
   function closeHudPopovers() {
     var layers = $("layers-card");
     var menu = $("menu-card");
     var layersBtn = $("btn-layers");
     var menuBtn = $("btn-menu");
-    if (layers) layers.hidden = true;
-    if (menu) menu.hidden = true;
+    if (layers) {
+      layers.hidden = true;
+      clearHudPopoverPlacement(layers);
+    }
+    if (menu) {
+      menu.hidden = true;
+      clearHudPopoverPlacement(menu);
+    }
     if (layersBtn) layersBtn.setAttribute("aria-expanded", "false");
     if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
   }
@@ -297,9 +368,13 @@
     var openMenu = which === "menu" && menu.hidden;
     layers.hidden = !openLayers;
     menu.hidden = !openMenu;
+    if (!openLayers) clearHudPopoverPlacement(layers);
+    if (!openMenu) clearHudPopoverPlacement(menu);
     if (layersBtn) layersBtn.setAttribute("aria-expanded", String(openLayers));
     if (menuBtn) menuBtn.setAttribute("aria-expanded", String(openMenu));
     if (openLayers || openMenu) closeSearchDropdown();
+    if (openLayers) placeHudPopover(layers, layersBtn);
+    if (openMenu) placeHudPopover(menu, menuBtn);
   }
 
   function renderPathsLegend() {
@@ -2539,6 +2614,15 @@
     });
 
     // Online / offline & tab visibility transitions
+    function onViewportChanged() {
+      syncOpenHudPopovers();
+    }
+    window.addEventListener("resize", onViewportChanged);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", onViewportChanged);
+      window.visualViewport.addEventListener("scroll", onViewportChanged);
+    }
+
     window.addEventListener("offline", function () {
       state.offline = true;
       stopPolling();

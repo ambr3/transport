@@ -132,7 +132,12 @@
       var rect = stage.getBoundingClientRect();
       width = Math.max(1, Math.round(rect.width));
       height = Math.max(1, Math.round(rect.height));
-      dpr = Math.min(2.5, root.devicePixelRatio || 1);
+      // If the phone browser page-zooms, multiply backing-store DPR so markers/tiles stay sharp.
+      var pageScale = 1;
+      if (root.visualViewport && typeof root.visualViewport.scale === "number" && root.visualViewport.scale > 0) {
+        pageScale = root.visualViewport.scale;
+      }
+      dpr = Math.min(3, (root.devicePixelRatio || 1) * pageScale);
 
       tileCanvas.width = Math.round(width * dpr);
       tileCanvas.height = Math.round(height * dpr);
@@ -899,6 +904,18 @@
     vehicleCanvas.addEventListener("dblclick", onDblClick);
     stage.addEventListener("keydown", onKeyDown);
     root.addEventListener("resize", resize);
+    if (root.visualViewport) {
+      root.visualViewport.addEventListener("resize", resize);
+      root.visualViewport.addEventListener("scroll", resize);
+    }
+    // Older iOS: block page pinch-zoom; the map handles its own pinch.
+    document.addEventListener(
+      "gesturestart",
+      function (ev) {
+        ev.preventDefault();
+      },
+      { passive: false }
+    );
 
     resize();
 

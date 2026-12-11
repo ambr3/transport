@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.3.3";
+const VERSION = "0.3.4";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
