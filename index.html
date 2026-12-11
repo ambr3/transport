@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.3.6">
+  <meta name="version" content="0.3.7">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -94,6 +94,13 @@
               aria-controls="sheet-theme"
               aria-expanded="false"
             >Theme</button>
+            <button
+              type="button"
+              class="menu-item"
+              id="btn-install"
+              title="Install Seclusa Transport on this device"
+              hidden
+            >Install app</button>
             <button
               type="button"
               class="menu-item"
@@ -249,7 +256,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.3.6</span>
+      · <span id="app-version">v0.3.7</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -347,7 +354,7 @@
       The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
     </p>
     <p class="sheet-hint" id="sources-passphrase-note">
-      Information only — not navigation. Third-party data can be wrong or late; do not treat it as fact. Check real boards and signs. The front-page password is one shared lock, not a private login.
+      Information only — not navigation. Third-party data can be wrong or late; do not treat it as fact. Check real boards and signs. The front-page password is one shared lock, not a private login. On Android, use Menu → Install app when it appears; on iPhone use Share → Add to Home Screen.
     </p>
   </div>
 

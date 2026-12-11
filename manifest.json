@@ -2,10 +2,10 @@
   "id": "./",
   "name": "Seclusa Transport",
   "short_name": "Transport",
-  "description": "Privacy-focused live UK plane, bus, and train map.",
+  "description": "Privacy-focused live planes, UK buses and trains, and paths. Information only — not navigation.",
   "lang": "en",
   "dir": "ltr",
-  "categories": ["travel", "navigation"],
+  "categories": ["travel", "utilities"],
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
@@ -13,14 +13,8 @@
   "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
-  "version": "0.3.6",
+  "version": "0.3.7",
   "icons": [
-    {
-      "src": "static/icons/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
-    },
     {
       "src": "static/icons/icon-192.png",
       "sizes": "192x192",
@@ -44,6 +38,12 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
+    },
+    {
+      "src": "static/icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
     }
   ]
 }

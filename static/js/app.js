@@ -2389,11 +2389,20 @@
 
   // ------------------------------------------------------------------- boot
 
+  var deferredInstallPrompt = null;
+
+  function syncInstallButton() {
+    var btn = $("btn-install");
+    if (!btn) return;
+    var canInstall = !!deferredInstallPrompt && !window.matchMedia("(display-mode: standalone)").matches;
+    btn.hidden = !canInstall;
+  }
+
   function registerServiceWorker() {
     if (!("serviceWorker" in navigator)) return;
     var register = function () {
       navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(function () {
-        /* SW registration is best-effort for local dev. */
+        /* SW registration is best-effort for local file://; HTTPS Pages must succeed. */
       });
     };
     if (document.readyState === "complete") {
@@ -2741,8 +2750,6 @@
               return;
             }
             window.Store.clearPassphrase();
-            if (gateInput) gateInput.disabled = false;
-            if (gateBtn) gateBtn.disabled = false;
             if (resp.status === 401) {
               showGate("Passphrase expired or changed — enter it again.");
               return;
@@ -2750,8 +2757,6 @@
             showGate("Could not check the passphrase (HTTP " + resp.status + ").");
           })
           .catch(function () {
-            if (gateInput) gateInput.disabled = false;
-            if (gateBtn) gateBtn.disabled = false;
             showGate("Could not reach the Cloudflare Worker. The map stays locked until the passphrase is checked.");
           });
       } else if (savedPass && state.offline) {
@@ -2763,6 +2768,37 @@
       renderModeButtons();
       renderStatus();
     }
+
+    // Capture install prompt even while the gate is up (Chrome engagement rules).
+    window.addEventListener("beforeinstallprompt", function (ev) {
+      ev.preventDefault();
+      deferredInstallPrompt = ev;
+      syncInstallButton();
+    });
+    window.addEventListener("appinstalled", function () {
+      deferredInstallPrompt = null;
+      syncInstallButton();
+    });
+    syncInstallButton();
+
+    var installBtn = $("btn-install");
+    if (installBtn) {
+      installBtn.addEventListener("click", function () {
+        if (!deferredInstallPrompt) {
+          toast("Use the browser menu → Install app, or Share → Add to Home Screen");
+          return;
+        }
+        var promptEvent = deferredInstallPrompt;
+        deferredInstallPrompt = null;
+        syncInstallButton();
+        closeHudPopovers();
+        promptEvent.prompt();
+        if (promptEvent.userChoice && typeof promptEvent.userChoice.then === "function") {
+          promptEvent.userChoice.then(function () { /* settled */ }).catch(function () { /* ignore */ });
+        }
+      });
+    }
+
     registerServiceWorker();
   }
 
