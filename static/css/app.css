@@ -301,13 +301,12 @@ html[data-theme="dark"] .map-tiles {
 .menu-icon {
   display: block;
   width: 14px;
-  height: 10px;
-  border-top: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
-  background: currentColor;
-  background-clip: content-box;
-  padding: 3px 0;
-  box-sizing: border-box;
+  height: 12px;
+  /* Three equal bars — avoid border+background-clip (middle looked thinner). */
+  background:
+    linear-gradient(currentColor, currentColor) center top / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center / 100% 2px no-repeat,
+    linear-gradient(currentColor, currentColor) center bottom / 100% 2px no-repeat;
 }
 
 .hud-popover {

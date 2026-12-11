@@ -417,8 +417,7 @@
     renderModeButtons();
     renderPathsLegend();
     if (!state.paths) {
-      if (pathsFetch && pathsFetch.abort) pathsFetch.abort();
-      pathsFetch = null;
+      abortPathsFetch();
       state.pathFeatures = [];
       state.pathError = null;
       if (map) map.setPaths([]);
@@ -465,7 +464,9 @@
         + "&north=" + encodeURIComponent(bbox.north)
         + "&east=" + encodeURIComponent(bbox.east);
     }
-    if (pathsFetch && pathsFetch.abort) pathsFetch.abort();
+    if (pathsFetch && pathsFetch.abort) {
+      try { pathsFetch.abort(); } catch (abortErr) { /* ignore */ }
+    }
     var controller = typeof AbortController === "function" ? new AbortController() : null;
     pathsFetch = controller;
     var pathsReq = (state.pathsReq || 0) + 1;
@@ -488,6 +489,7 @@
       return resp.json();
     }).then(function (raw) {
       if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
+      if (pathsFetch === controller) pathsFetch = null;
       var features = Paths.normalizeFeatures(raw);
       state.pathFeatures = features;
       state.pathError = null;
@@ -496,8 +498,15 @@
     }).catch(function (err) {
       if (err && err.name === "AbortError") return;
       if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
+      if (pathsFetch === controller) pathsFetch = null;
       state.pathError = err && err.message ? err.message : "Paths failed";
+      // Keep last good lines on a transient Overpass failure; retry shortly.
       renderStatus();
+      window.clearTimeout(pathsTimer);
+      pathsTimer = window.setTimeout(function () {
+        pathsTimer = null;
+        if (state.paths && !state.locked && !state.offline) fetchPaths();
+      }, 4000);
     });
   }
 
@@ -542,7 +551,18 @@
 
   // ------------------------------------------------------------- data fetch
 
+  function abortPathsFetch() {
+    if (pathsFetch && pathsFetch.abort) {
+      try { pathsFetch.abort(); } catch (err) { /* ignore */ }
+    }
+    pathsFetch = null;
+    window.clearTimeout(pathsTimer);
+    pathsTimer = null;
+  }
+
   function abortPendingFetch() {
+    // Vehicles only — never cancel an in-flight Overpass paths request.
+    // Paths are slow; vehicle polls/pans were aborting them before they finished.
     if (activeFetch) {
       try { activeFetch.abort(); } catch (err) { /* ignore */ }
       activeFetch = null;
@@ -550,12 +570,6 @@
     state.loading = false;
     window.clearTimeout(viewFetchTimer);
     viewFetchTimer = null;
-    if (pathsFetch && pathsFetch.abort) {
-      try { pathsFetch.abort(); } catch (err2) { /* ignore */ }
-    }
-    pathsFetch = null;
-    window.clearTimeout(pathsTimer);
-    pathsTimer = null;
   }
 
   function scheduleVehicleFetch(forceRefresh) {
@@ -2173,6 +2187,7 @@
     state.locked = true;
     stopPolling();
     abortPendingFetch();
+    abortPathsFetch();
     if (map) {
       map.setTilesEnabled(false);
       map.setVehicles([]);
@@ -2627,6 +2642,7 @@
       state.offline = true;
       stopPolling();
       abortPendingFetch();
+      abortPathsFetch();
       renderStatus();
     });
 
@@ -2638,6 +2654,7 @@
       if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
         fetchVehicles(false);
       }
+      if (!state.locked && state.paths) schedulePathsFetch(true);
       renderStatus();
     });
 
