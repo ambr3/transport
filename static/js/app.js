@@ -2133,6 +2133,8 @@
 
   // --------------------------------------------------------- passphrase gate
 
+  var gateDisclaimerRead = false;
+
   function setGateError(msg) {
     var box = $("gate-error");
     if (!box) return;
@@ -2143,6 +2145,46 @@
       box.textContent = "";
       box.hidden = true;
     }
+  }
+
+  function setGateAgreeEnabled(on) {
+    gateDisclaimerRead = !!on;
+    var input = $("gate-input");
+    var unlockBtn = $("btn-gate-unlock");
+    var hint = $("gate-scroll-hint");
+    if (input) input.disabled = !gateDisclaimerRead;
+    if (unlockBtn) {
+      unlockBtn.disabled = !gateDisclaimerRead;
+      unlockBtn.textContent = "Agree";
+    }
+    if (hint) {
+      hint.classList.toggle("is-done", gateDisclaimerRead);
+      hint.textContent = gateDisclaimerRead
+        ? "Notice read — enter the password and tap Agree."
+        : "Scroll to the end of the notice to unlock Agree.";
+    }
+  }
+
+  function checkGateDisclaimerScroll() {
+    var box = $("gate-disclaimer");
+    if (!box) return;
+    // Already accepted this visit — keep enabled (e.g. after a wrong password).
+    if (gateDisclaimerRead) {
+      setGateAgreeEnabled(true);
+      return;
+    }
+    var remaining = box.scrollHeight - box.scrollTop - box.clientHeight;
+    // Tall enough content must be scrolled; short content that fits is already "read".
+    if (box.scrollHeight <= box.clientHeight + 2 || remaining <= 8) {
+      setGateAgreeEnabled(true);
+    }
+  }
+
+  function bindGateDisclaimerScroll() {
+    var box = $("gate-disclaimer");
+    if (!box || box.dataset.scrollBound === "1") return;
+    box.dataset.scrollBound = "1";
+    box.addEventListener("scroll", checkGateDisclaimerScroll, { passive: true });
   }
 
   function detachGateInput() {
@@ -2164,6 +2206,7 @@
     input.id = "gate-input";
     input.className = "gate-input";
     input.placeholder = "Enter passphrase";
+    input.disabled = !gateDisclaimerRead;
     input.setAttribute("autocomplete", "off");
     input.setAttribute("autocapitalize", "off");
     input.setAttribute("autocorrect", "off");
@@ -2207,7 +2250,15 @@
     var gate = $("passphrase-gate");
     var input = ensureGateInput();
     var unlockBtn = $("btn-gate-unlock");
+    var disc = $("gate-disclaimer");
     if (gate) gate.hidden = false;
+
+    bindGateDisclaimerScroll();
+    // Fresh gate visit: must scroll the notice again before Agree works.
+    gateDisclaimerRead = false;
+    if (disc) disc.scrollTop = 0;
+    setGateAgreeEnabled(false);
+    window.setTimeout(checkGateDisclaimerScroll, 0);
 
     if (!WORKER_URL) {
       if (input) input.disabled = true;
@@ -2216,16 +2267,10 @@
       return;
     }
 
-    if (input) {
-      input.disabled = false;
-      input.value = "";
-    }
-    if (unlockBtn) {
-      unlockBtn.disabled = false;
-      unlockBtn.textContent = "Agree";
-    }
+    if (input) input.value = "";
+    if (unlockBtn) unlockBtn.textContent = "Agree";
     setGateError(errorMessage || "");
-    if (input) input.focus();
+    if (disc) disc.focus();
   }
 
   function unlockApp(passphrase) {
@@ -2268,6 +2313,12 @@
   function verifyAndUnlock() {
     var input = $("gate-input");
     var unlockBtn = $("btn-gate-unlock");
+    if (!gateDisclaimerRead) {
+      setGateError("Scroll to the end of the notice before agreeing.");
+      var disc = $("gate-disclaimer");
+      if (disc) disc.focus();
+      return;
+    }
     var candidate = input ? input.value.trim() : "";
     if (!candidate) {
       setGateError("Enter the shared passphrase.");

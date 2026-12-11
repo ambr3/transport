@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.3.5">
+  <meta name="version" content="0.3.6">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -249,7 +249,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.3.5</span>
+      · <span id="app-version">v0.3.6</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -347,7 +347,7 @@
       The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
     </p>
     <p class="sheet-hint" id="sources-passphrase-note">
-      Do not use this app to find your way. It is not official. The information can be wrong or late. Check the real screen and the real signs. The password on the front of this page is one shared password, not a private login.
+      Information only — not navigation. Third-party data can be wrong or late; do not treat it as fact. Check real boards and signs. The front-page password is one shared lock, not a private login.
     </p>
   </div>
 
@@ -420,6 +420,7 @@
   role="dialog"
   aria-modal="true"
   aria-labelledby="gate-title"
+  aria-describedby="gate-disclaimer-heading gate-scroll-hint"
   hidden
 >
   <div class="gate-card">
@@ -431,22 +432,41 @@
       <button type="button" class="pill-btn pill-btn--accent" id="btn-gate-theme">Theme</button>
     </div>
 
-    <p class="gate-desc" id="gate-desc">
-      Enter the shared password to open the map.
-    </p>
+    <div class="gate-disclaimer-shell">
+      <p class="gate-disclaimer-title" id="gate-disclaimer-heading">Before you continue</p>
+      <div
+        class="gate-disclaimer"
+        id="gate-disclaimer"
+        tabindex="0"
+        role="region"
+        aria-labelledby="gate-disclaimer-heading"
+        aria-describedby="gate-scroll-hint"
+      >
+        <p class="gate-disclaimer-body" id="gate-desc">
+          Seclusa Transport is an information map for curiosity and recreation only.
+          It is not a navigation, routing, or safety tool. Do not use it to plan or follow a journey,
+          fly, drive, cycle, walk a route, or make any decision that depends on live transport being correct.
+        </p>
+        <p class="gate-disclaimer-body">
+          Positions, boards, paths, and timings come from third-party sources. They can be late, incomplete,
+          misplaced, or simply wrong. Nothing here should be treated as fact. Always check official boards,
+          signs, and services. You use the app entirely at your own risk.
+        </p>
+        <p class="gate-disclaimer-accept" id="gate-disclaimer-end">
+          Enter the shared password only if you accept this. Typing the password and tapping Agree means you agree.
+        </p>
+      </div>
+      <p class="gate-scroll-hint" id="gate-scroll-hint">Scroll to the end of the notice to unlock Agree.</p>
+    </div>
 
     <div class="gate-field" id="gate-field">
       <label class="sr-only" for="gate-input">Shared passphrase</label>
       <!-- Password input is created in JS only while the gate is open, then removed
            so phones do not treat the map search box as a username field. -->
-      <button type="button" class="btn btn--accent" id="btn-gate-unlock">Agree</button>
+      <button type="button" class="btn btn--accent" id="btn-gate-unlock" disabled>Agree</button>
     </div>
 
     <p class="gate-error" id="gate-error" role="alert" hidden></p>
-
-    <p class="gate-note" id="gate-disclaimer">
-      Use this app at your own risk. It can be wrong or late. It is not an official service. Do not use it to find your way. By typing the password and tapping Agree, you agree to this.
-    </p>
   </div>
 </section>
 

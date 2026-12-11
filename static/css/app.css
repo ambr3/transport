@@ -1097,6 +1097,8 @@ html[data-theme="dark"] .map-tiles {
 
 .gate-card {
   width: min(400px, 100%);
+  max-height: min(92dvh, 720px);
+  overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 16px;
@@ -1112,18 +1114,81 @@ html[data-theme="dark"] .map-tiles {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
+  flex: none;
 }
 
-.gate-desc {
+.gate-disclaimer-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.gate-disclaimer-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.gate-disclaimer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  max-height: min(38dvh, 260px);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  outline: none;
+}
+
+.gate-disclaimer:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 2px;
+}
+
+.gate-disclaimer-body {
   margin: 0;
   font-size: 13.5px;
+  line-height: 1.45;
   color: var(--text);
+}
+
+.gate-disclaimer-accept {
+  margin: 0;
+  padding-bottom: 2px;
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.gate-scroll-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--text-dim);
+  flex: none;
+}
+
+.gate-scroll-hint.is-done {
+  color: var(--text);
+  font-weight: 600;
 }
 
 .gate-field {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  flex: none;
 }
 
 .gate-input {
@@ -1136,6 +1201,12 @@ html[data-theme="dark"] .map-tiles {
   font-size: 16px;
 }
 
+.gate-input:disabled,
+#btn-gate-unlock:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
 .gate-error {
   margin: 0;
   padding: 8px 10px;
@@ -1145,13 +1216,6 @@ html[data-theme="dark"] .map-tiles {
   color: var(--danger);
   font-size: 12.5px;
   font-weight: 600;
-}
-
-.gate-note {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--text-dim);
 }
 
 /* ----------------------------------------------------------------- sheets */
