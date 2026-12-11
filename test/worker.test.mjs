@@ -121,9 +121,16 @@ test("/api/paths requires passphrase and returns normalized Overpass features", 
         tags: { designation: "public_footpath" },
         geometry: [{ lat: 50.97, lon: 0.09 }, { lat: 50.98, lon: 0.1 }],
       },
+      {
+        type: "way",
+        id: 11,
+        tags: { highway: "path" },
+        geometry: [{ lat: 48.85, lon: 2.3 }, { lat: 48.851, lon: 2.301 }],
+      },
     ],
   });
   assert.equal(features[0].kind, "footpath");
+  assert.equal(features[1].kind, "footpath");
 
   let calls = 0;
   const handler = createWorkerHandler({
@@ -377,6 +384,35 @@ test("/api/auth verifies passphrase with zero upstream fetches", async () => {
   const body = await resp.json();
   assert.equal(body.ok, true);
   assert.equal(upstreamCalls, 0);
+});
+
+test("/api/planes follows map centre query params worldwide (fallback UK without them)", async () => {
+  const calls = [];
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ now: 1, ac: [] }), { status: 200 });
+    },
+  });
+
+  const fallback = await handler(
+    new Request("https://worker.example.workers.dev/api/planes", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(fallback.status, 200);
+  assert.match(calls[0], /\/v2\/point\/54\.0000\/-2\.2000\/250$/);
+
+  const worldwide = await handler(
+    new Request(
+      "https://worker.example.workers.dev/api/planes?lat=40.7128&lon=-74.0060&dist=80",
+      { headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE } }
+    ),
+    ENV
+  );
+  assert.equal(worldwide.status, 200);
+  assert.match(calls[1], /\/v2\/point\/40\.7128\/-74\.0060\/80$/);
 });
 
 test("/api/planes caches responses, passes ADSB_API_KEY, and serves stale on 429 backoff", async () => {

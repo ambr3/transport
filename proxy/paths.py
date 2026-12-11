@@ -1,7 +1,9 @@
-"""UK public rights of way and cycle routes from OpenStreetMap (Overpass).
+"""Public paths and cycle routes from OpenStreetMap (Overpass).
 
-Opt-in only: call when the Paths mode chip is on and the map is zoomed in.
-Overpass sees the requested bbox (and the proxy/Worker IP), never GPS.
+Worldwide highway tags (footway, path, bridleway, cycleway) plus UK designation
+tags and signed cycle networks (icn/ncn/rcn/lcn). Opt-in only: call when the
+Paths mode chip is on and the map is zoomed in. Overpass sees the requested
+bbox (and the proxy/Worker IP), never GPS.
 """
 
 from __future__ import annotations
@@ -105,6 +107,9 @@ def _ways_query(south: float, west: float, north: float, east: float) -> str:
   way["designation"="public_bridleway"]({bbox});
   way["designation"="restricted_byway"]({bbox});
   way["designation"="byway_open_to_all_traffic"]({bbox});
+  way["highway"="footway"]({bbox});
+  way["highway"="path"]({bbox});
+  way["highway"="bridleway"]({bbox});
   way["highway"="cycleway"]({bbox});
 );
 out geom;
@@ -112,11 +117,11 @@ out geom;
 
 
 def _cycle_routes_query(south: float, west: float, north: float, east: float) -> str:
-    """Signed NCN/RCN/LCN routes only. Kept separate so a failure cannot drop footpaths."""
+    """Signed ICN/NCN/RCN/LCN routes. Kept separate so a failure cannot drop footpaths."""
     bbox = _bbox_clause(south, west, north, east)
     return f"""
 [out:json][timeout:25];
-relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"]({bbox})->.routes;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox})->.routes;
 way(r.routes)({bbox});
 out geom;
 .routes out tags;
@@ -133,10 +138,13 @@ def _overpass_query(south: float, west: float, north: float, east: float) -> str
   way["designation"="public_bridleway"]({bbox});
   way["designation"="restricted_byway"]({bbox});
   way["designation"="byway_open_to_all_traffic"]({bbox});
+  way["highway"="footway"]({bbox});
+  way["highway"="path"]({bbox});
+  way["highway"="bridleway"]({bbox});
   way["highway"="cycleway"]({bbox});
 );
 out geom;
-relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"]({bbox})->.routes;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox})->.routes;
 way(r.routes)({bbox});
 out geom;
 .routes out tags;
@@ -163,8 +171,13 @@ def _kind_from_way_tags(tags: dict[str, Any]) -> str | None:
     des = str(tags.get("designation") or "").strip().lower()
     if des in _DESIGNATION_KIND:
         return _DESIGNATION_KIND[des]
-    if str(tags.get("highway") or "").strip().lower() == "cycleway":
+    hwy = str(tags.get("highway") or "").strip().lower()
+    if hwy == "cycleway":
         return KIND_CYCLEWAY
+    if hwy == "bridleway":
+        return KIND_BRIDLEWAY
+    if hwy in ("footway", "path"):
+        return KIND_FOOTPATH
     return None
 
 
@@ -210,7 +223,7 @@ def normalize_overpass(payload: Any) -> list[dict[str, Any]]:
             )
         elif etype == "relation":
             network = str(tags.get("network") or "").strip().lower()
-            if network not in ("ncn", "rcn", "lcn"):
+            if network not in ("icn", "ncn", "rcn", "lcn"):
                 continue
             # Prefer member ways with geometry when Overpass returns them inline.
             members = el.get("members") if isinstance(el.get("members"), list) else []

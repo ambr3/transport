@@ -5,8 +5,8 @@
  *   - Enforces a shared passphrase (X-Access-Key header) server-side before
  *     making any upstream request to adsb.lol or railinfo.uk.
  *   - Adds strict CORS headers only for origins listed in ALLOWED_ORIGINS.
- *   - Caches one whole-UK plane snapshot and one whole-GB train snapshot across
- *     all friends and family so upstream fair-use / daily limits are respected.
+ *   - Caches plane circles (map centre, up to 250 NM) and one whole-GB train
+ *     snapshot across friends and family so upstream fair-use limits are respected.
  *   - Optional ADSB_API_KEY secret sends x-api-key to adsb.lol so your quota is
  *     independent of shared Cloudflare egress IPs.
  *
@@ -21,7 +21,8 @@
  *   - PLANE_DAILY_MAX     (optional, default 450 keyless / 900 with ADSB_API_KEY)
  */
 
-const ADSB_UK_URL = "https://api.adsb.lol/v2/point/54.0/-2.2/250";
+const ADSB_POINT_URL = "https://api.adsb.lol/v2/point";
+const ADSB_MAX_NM = 250;
 const RAILINFO_GB_URL = "https://api.railinfo.uk/map/trains";
 const RAILINFO_STATIONS_URL = "https://api.railinfo.uk/stations";
 const RAILINFO_BOARD_URL = "https://api.railinfo.uk/boards";
@@ -186,8 +187,11 @@ export function normalizeOverpassPaths(payload) {
     if (etype === "way") {
       const des = String(tags.designation || "").trim().toLowerCase();
       let kind = PATH_DESIGNATION_KIND[des] || null;
-      if (!kind && String(tags.highway || "").trim().toLowerCase() === "cycleway") {
-        kind = "cycleway";
+      if (!kind) {
+        const hwy = String(tags.highway || "").trim().toLowerCase();
+        if (hwy === "cycleway") kind = "cycleway";
+        else if (hwy === "bridleway") kind = "bridleway";
+        else if (hwy === "footway" || hwy === "path") kind = "footpath";
       }
       if (!kind) continue;
       const coords = pathCoordsFromGeometry(el.geometry);
@@ -205,7 +209,7 @@ export function normalizeOverpassPaths(payload) {
       });
     } else if (etype === "relation") {
       const network = String(tags.network || "").trim().toLowerCase();
-      if (!["ncn", "rcn", "lcn"].includes(network)) continue;
+      if (!["icn", "ncn", "rcn", "lcn"].includes(network)) continue;
       const members = Array.isArray(el.members) ? el.members : [];
       const name = String(tags.name || tags.ref || network.toUpperCase()).trim();
       members.forEach((mem, mi) => {
@@ -245,6 +249,9 @@ function buildOverpassWaysQuery(south, west, north, east) {
   way["designation"="public_bridleway"](${bbox});
   way["designation"="restricted_byway"](${bbox});
   way["designation"="byway_open_to_all_traffic"](${bbox});
+  way["highway"="footway"](${bbox});
+  way["highway"="path"](${bbox});
+  way["highway"="bridleway"](${bbox});
   way["highway"="cycleway"](${bbox});
 );
 out geom;
@@ -255,7 +262,7 @@ function buildOverpassCycleRoutesQuery(south, west, north, east) {
   const bbox = overpassBbox(south, west, north, east);
   return `
 [out:json][timeout:25];
-relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox})->.routes;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox})->.routes;
 way(r.routes)(${bbox});
 out geom;
 .routes out tags;
@@ -271,14 +278,71 @@ function buildOverpassPathsQuery(south, west, north, east) {
   way["designation"="public_bridleway"](${bbox});
   way["designation"="restricted_byway"](${bbox});
   way["designation"="byway_open_to_all_traffic"](${bbox});
+  way["highway"="footway"](${bbox});
+  way["highway"="path"](${bbox});
+  way["highway"="bridleway"](${bbox});
   way["highway"="cycleway"](${bbox});
 );
 out geom;
-relation["type"="route"]["route"="bicycle"]["network"~"^(ncn|rcn|lcn)$"](${bbox})->.routes;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox})->.routes;
 way(r.routes)(${bbox});
 out geom;
 .routes out tags;
 `.trim();
+}
+
+function parsePlaneCircle(url) {
+  const latRaw = url.searchParams.get("lat");
+  const lonRaw = url.searchParams.get("lon");
+  const distRaw = url.searchParams.get("dist");
+  // Number(null) === 0, so missing params must stay nullish — not a Gulf of Guinea circle.
+  if (latRaw == null || lonRaw == null || latRaw === "" || lonRaw === "") {
+    return { lat: 54.0, lon: -2.2, dist: ADSB_MAX_NM };
+  }
+  const lat = Number(latRaw);
+  const lon = Number(lonRaw);
+  let dist = distRaw == null || distRaw === "" ? ADSB_MAX_NM : Number(distRaw);
+  if (
+    Number.isFinite(lat) &&
+    Number.isFinite(lon) &&
+    lat >= -90 &&
+    lat <= 90 &&
+    lon >= -180 &&
+    lon <= 180
+  ) {
+    if (!Number.isFinite(dist)) dist = ADSB_MAX_NM;
+    dist = Math.max(10, Math.min(ADSB_MAX_NM, Math.round(dist)));
+    return { lat, lon, dist };
+  }
+  // Tests and old clients: fixed UK circle.
+  return { lat: 54.0, lon: -2.2, dist: ADSB_MAX_NM };
+}
+
+function planeFeedKey(circle) {
+  return (
+    "planes:" +
+    circle.lat.toFixed(1) +
+    ":" +
+    circle.lon.toFixed(1) +
+    ":" +
+    String(circle.dist)
+  );
+}
+
+function ensureFeedSlot(mem, feedKey) {
+  if (!mem[feedKey]) {
+    mem[feedKey] = { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 };
+  }
+  const keys = Object.keys(mem).filter((k) => k.startsWith("planes:"));
+  if (keys.length > 24) {
+    keys
+      .sort((a, b) => (mem[a].fetchedAt || 0) - (mem[b].fetchedAt || 0))
+      .slice(0, keys.length - 24)
+      .forEach((k) => {
+        delete mem[k];
+      });
+  }
+  return mem[feedKey];
 }
 
 export function parseAllowedOrigins(raw) {
@@ -448,10 +512,11 @@ export function createWorkerHandler(deps = {}) {
     }
   }
 
-  async function fetchCachedFeed({ feedKey, url, ttlSec, dailyMax, extraUpstreamHeaders }) {
+  async function fetchCachedFeed({ feedKey, url, ttlSec, dailyMax, extraUpstreamHeaders, daySlotKey }) {
     const nowMs = nowFn();
     const ttlMs = ttlSec * 1000;
-    const slot = mem[feedKey];
+    const slot = ensureFeedSlot(mem, feedKey);
+    const daySlot = daySlotKey ? ensureFeedSlot(mem, daySlotKey) : slot;
 
     // 1. Fresh in-memory isolate cache
     if (slot.body && nowMs - slot.fetchedAt < ttlMs) {
@@ -476,13 +541,13 @@ export function createWorkerHandler(deps = {}) {
       return { status: 429, error: msg, retryAfter: waitSec };
     }
 
-    // 4. Soft daily upstream cap seatbelt (UTC day)
+    // 4. Soft daily upstream cap seatbelt (UTC day) — shared for all plane circles
     const today = utcDayKey(nowMs);
-    if (slot.dayKey !== today) {
-      slot.dayKey = today;
-      slot.dayCount = 0;
+    if (daySlot.dayKey !== today) {
+      daySlot.dayKey = today;
+      daySlot.dayCount = 0;
     }
-    if (dailyMax > 0 && slot.dayCount >= dailyMax) {
+    if (dailyMax > 0 && daySlot.dayCount >= dailyMax) {
       const msg = "Daily upstream budget reached for today";
       if (slot.body && nowMs - slot.fetchedAt < STALE_MAX_MS) {
         return { status: 200, body: slot.body, fetchedAt: slot.fetchedAt, stale: true, notice: msg };
@@ -532,7 +597,7 @@ export function createWorkerHandler(deps = {}) {
           slot.body = body;
           slot.fetchedAt = fetchedAt;
           slot.backoffUntil = 0;
-          if (dailyMax > 0) slot.dayCount += 1;
+          if (dailyMax > 0) daySlot.dayCount += 1;
           await writeEdgeCache(feedKey, body, fetchedAt, ttlSec);
           return { status: 200, body, fetchedAt, stale: false, notice: "" };
         } catch (err) {
@@ -645,17 +710,27 @@ export function createWorkerHandler(deps = {}) {
     }
 
     if (url.pathname === "/api/planes") {
+      const circle = parsePlaneCircle(url);
       const ttlSec = clampInt(env.PLANE_CACHE_TTL_SEC, 60, 30, 600);
       const apiKey = typeof env.ADSB_API_KEY === "string" ? env.ADSB_API_KEY.trim() : "";
       const defaultDailyMax = apiKey ? 900 : 450;
       const dailyMax = clampInt(env.PLANE_DAILY_MAX, defaultDailyMax, 0, 50000);
       const extraUpstreamHeaders = apiKey ? { "x-api-key": apiKey } : {};
+      const upstreamUrl =
+        ADSB_POINT_URL +
+        "/" +
+        circle.lat.toFixed(4) +
+        "/" +
+        circle.lon.toFixed(4) +
+        "/" +
+        String(circle.dist);
       const result = await fetchCachedFeed({
-        feedKey: "planes",
-        url: ADSB_UK_URL,
+        feedKey: planeFeedKey(circle),
+        url: upstreamUrl,
         ttlSec,
         dailyMax,
         extraUpstreamHeaders,
+        daySlotKey: "planes",
       });
       if (result.status !== 200) {
         const extra = result.retryAfter ? { "Retry-After": String(result.retryAfter) } : {};

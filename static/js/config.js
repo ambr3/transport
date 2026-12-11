@@ -6,7 +6,7 @@
  *
  * When hosted statically on GitHub Pages, the app switches to remote mode:
  *   - Prompts for the shared family passphrase before loading map tiles or feeds
- *   - Fetches UK planes and GB trains through your passphrase-gated Cloudflare Worker
+ *   - Fetches planes (map-centre circle, worldwide) and GB trains through your passphrase-gated Cloudflare Worker
  *   - Fetches OpenStreetMap tiles directly and UK buses from bustimes.org
  *
  * After deploying worker/worker.js on Cloudflare, set `workerUrl` below to

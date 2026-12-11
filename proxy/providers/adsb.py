@@ -9,17 +9,17 @@ Works out of the box with any readsb / ADSBx-v2 JSON source by changing one URL:
       http://127.0.0.1:8080/data/aircraft.json
 
 Privacy & rate limits:
-  - For remote circle endpoints, the proxy queries one fixed UK-wide circle
-    (54.0°N, -2.2°W, 250 NM — covering England, Wales, Northern Ireland, and
-    nearly all of Scotland) cached for 35 seconds, and filters to your map
-    viewport on this laptop. The upstream provider never sees which airport,
-    town, or aircraft you zoomed into or clicked.
+  - For remote circle endpoints, the proxy asks adsb.lol for up to 250 NM around
+    the map centre (derived from the viewport bbox), caches that circle briefly,
+    and filters markers to the on-screen bbox. Upstream sees the circle centre
+    and radius, not a town name or a clicked aircraft.
   - Respects HTTP 429 / Retry-After backoff cleanly.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import threading
 import time
 import urllib.error
@@ -31,10 +31,11 @@ from .base import VehicleProvider, in_bbox
 from ..upstream import read_url
 
 ADSB_LOL_URL = "https://api.adsb.lol/v2/point/{lat}/{lon}/{dist}"
-DEFAULT_UK_CENTER = (54.0, -2.2, 250)  # Covers UK in a single 250 NM request
+DEFAULT_UK_CENTER = (54.0, -2.2, 250)  # Fallback when no bbox is given
 DEFAULT_USER_AGENT = "SeclusaTransport/0.1 (local-only PWA)"
 DEFAULT_CACHE_TTL_SEC = 35.0
 MAX_JSON_BYTES = 8 * 1024 * 1024
+ADSB_MAX_NM = 250
 
 
 def infer_adsb_source_name(url: str) -> str:
@@ -49,6 +50,29 @@ def infer_adsb_source_name(url: str) -> str:
     if host:
         return f"readsb / ADS-B ({host})"
     return "readsb / ADS-B"
+
+
+def circle_from_bbox(
+    bbox: tuple[float, float, float, float] | None,
+    *,
+    fallback: tuple[float, float, int] = DEFAULT_UK_CENTER,
+) -> tuple[float, float, int]:
+    """Map viewport → adsb.lol point query (centre + NM radius, capped at 250)."""
+    if bbox is None:
+        return (float(fallback[0]), float(fallback[1]), int(fallback[2]))
+    south, west, north, east = bbox
+    lat = (south + north) / 2.0
+    lon = (west + east) / 2.0
+    half_lat = abs(north - south) / 2.0
+    half_lon = abs(east - west) / 2.0
+    nm_lat = half_lat * 60.0
+    nm_lon = half_lon * 60.0 * max(0.2, math.cos(math.radians(lat)))
+    dist = int(math.ceil(math.sqrt(nm_lat * nm_lat + nm_lon * nm_lon) * 1.2))
+    if dist < 30:
+        dist = 30
+    if dist > ADSB_MAX_NM:
+        dist = ADSB_MAX_NM
+    return (round(lat, 4), round(lon, 4), dist)
 
 
 def _num(val: Any) -> float | None:
@@ -196,7 +220,7 @@ def _default_adsb_fetcher(url: str, user_agent: str, timeout: float) -> dict[str
 
 
 class ReadsbProvider(VehicleProvider):
-    """Generic readsb / ADSBx-v2 live plane provider with single-circle UK caching."""
+    """Generic readsb / ADSBx-v2 live plane provider; circle follows the map viewport."""
 
     live = True
     is_stand_in = False
@@ -215,9 +239,9 @@ class ReadsbProvider(VehicleProvider):
         fetcher: Callable[[str, str, float], dict[str, Any]] | None = None,
     ) -> None:
         self.url_template = url_template
-        self.center_lat = float(center_lat)
-        self.center_lon = float(center_lon)
-        self.radius_nm = max(10, min(250, int(radius_nm)))
+        self.fallback_lat = float(center_lat)
+        self.fallback_lon = float(center_lon)
+        self.fallback_radius_nm = max(10, min(ADSB_MAX_NM, int(radius_nm)))
         self.cache_ttl_seconds = max(10.0, float(cache_ttl_seconds))
         self.user_agent = user_agent
         self.timeout = float(timeout)
@@ -227,39 +251,54 @@ class ReadsbProvider(VehicleProvider):
         self._cached_vehicles: list[dict[str, Any]] = []
         self._cached_at: float = 0.0
         self._cached_iso: str | None = None
+        self._cached_key: str = ""
         self._backoff_until: float = 0.0
 
-    def resolved_url(self) -> str:
+    def resolved_url(self, lat: float, lon: float, dist: int) -> str:
         if "{lat}" in self.url_template or "{lon}" in self.url_template or "{dist}" in self.url_template:
-            return self.url_template.format(
-                lat=self.center_lat,
-                lon=self.center_lon,
-                dist=self.radius_nm,
-            )
+            return self.url_template.format(lat=lat, lon=lon, dist=dist)
         return self.url_template
 
-    def _refresh_if_needed(self, ts: float) -> tuple[list[dict[str, Any]], str | None, str | None, bool]:
-        if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
+    def _circle_key(self, lat: float, lon: float, dist: int) -> str:
+        return f"{lat:.1f},{lon:.1f},{dist}"
+
+    def _refresh_if_needed(
+        self, ts: float, lat: float, lon: float, dist: int
+    ) -> tuple[list[dict[str, Any]], str | None, str | None, bool]:
+        key = self._circle_key(lat, lon, dist)
+        if (
+            self._cached_iso is not None
+            and self._cached_key == key
+            and (ts - self._cached_at) < self.cache_ttl_seconds
+        ):
             return (self._cached_vehicles, self._cached_iso, None, False)
 
         with self._lock:
-            if self._cached_iso is not None and (ts - self._cached_at) < self.cache_ttl_seconds:
+            if (
+                self._cached_iso is not None
+                and self._cached_key == key
+                and (ts - self._cached_at) < self.cache_ttl_seconds
+            ):
                 return (self._cached_vehicles, self._cached_iso, None, False)
 
             if ts < self._backoff_until:
                 wait_s = max(1, int(self._backoff_until - ts))
                 msg = f"Rate-limited by upstream; retrying in {wait_s}s"
-                if self._cached_iso is not None:
+                # Reuse last circle even after a pan — better than wiping the map.
+                if self._cached_iso is not None and (ts - self._cached_at) < 300.0:
                     return (self._cached_vehicles, self._cached_iso, msg, True)
                 return ([], None, msg, False)
 
             try:
-                payload = self._fetcher(self.resolved_url(), self.user_agent, self.timeout)
+                payload = self._fetcher(
+                    self.resolved_url(lat, lon, dist), self.user_agent, self.timeout
+                )
                 parsed = parse_readsb_payload(payload, source_name=self.name, now=ts)
                 iso = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
                 self._cached_vehicles = parsed
                 self._cached_at = ts
                 self._cached_iso = iso
+                self._cached_key = key
                 return (parsed, iso, None, False)
             except urllib.error.HTTPError as exc:
                 if exc.code == 429:
@@ -287,14 +326,21 @@ class ReadsbProvider(VehicleProvider):
             return {"fetchedAt": None, "sources": {}, "vehicles": []}
 
         ts = time.time() if now is None else float(now)
-        all_planes, iso, err, stale = self._refresh_if_needed(ts)
+        lat, lon, dist = circle_from_bbox(
+            bbox,
+            fallback=(self.fallback_lat, self.fallback_lon, self.fallback_radius_nm),
+        )
+        all_planes, iso, err, stale = self._refresh_if_needed(ts, lat, lon, dist)
         matched = [v for v in all_planes if in_bbox(v["lat"], v["lon"], bbox)]
 
+        is_remote_circle = "{lat}" in self.url_template
         source_info: dict[str, Any] = {
             "name": self.name,
             "live": True,
             "standIn": False,
-            "coverage": "UK (250 NM circle)" if "{lat}" in self.url_template else "Local receiver",
+            "coverage": (
+                f"Up to {dist} NM around the map centre" if is_remote_circle else "Local receiver"
+            ),
         }
         if err:
             source_info["error"] = err

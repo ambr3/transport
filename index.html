@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="description" content="Privacy-focused live UK plane, bus, and train map.">
+  <meta name="description" content="Privacy-focused live planes worldwide, plus UK buses, trains, and paths.">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.3.2">
+  <meta name="version" content="0.3.3">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -55,94 +55,134 @@
     <canvas class="map-vehicles" id="map-vehicles" aria-hidden="true"></canvas>
   </div>
 
-  <!-- Top floating HUD: brand, search, transport mode toggles -->
+  <!-- Top floating HUD: menu left, search centre, layers right -->
   <header class="hud-top">
-    <div class="hud-card">
-      <div class="hud-bar">
-        <div class="hud-brand">
-          <h1 class="brand-title">Seclusa Transport</h1>
-          <span class="region-tag">UK</span>
-        </div>
-        <div class="hud-actions">
-          <button
-            type="button"
-            class="pill-btn"
-            id="btn-lock"
-            title="Lock app and forget passphrase on this device"
-            hidden
-          >Lock</button>
-          <button
-            type="button"
-            class="pill-btn"
-            id="btn-sources"
-            aria-haspopup="dialog"
-            aria-controls="sheet-sources"
-            aria-expanded="false"
-          >Sources</button>
-          <button
-            type="button"
-            class="pill-btn pill-btn--accent"
-            id="btn-theme"
-            aria-haspopup="dialog"
-            aria-controls="sheet-theme"
-            aria-expanded="false"
-          >Theme</button>
-        </div>
-      </div>
-
-      <div class="search-wrap" id="search-wrap">
-        <label class="sr-only" for="search-input">Search for a flight, bus, train, station, or UK place</label>
-        <input
-          type="text"
-          id="search-input"
-          class="search-input"
-          placeholder="Search flight, bus, train, station, or airport…"
-          autocomplete="off"
-          autocorrect="off"
-          autocapitalize="none"
-          spellcheck="false"
-          enterkeyhint="search"
-          inputmode="search"
-          readonly
-          data-1p-ignore="true"
-          data-lpignore="true"
-          data-bwignore="true"
-          data-form-type="other"
-          role="searchbox"
-          aria-autocomplete="list"
-          aria-controls="search-results"
+    <div class="hud-row">
+      <div class="menu-float" id="menu-float">
+        <button
+          type="button"
+          class="menu-fab"
+          id="btn-menu"
+          aria-label="Menu"
+          aria-haspopup="true"
+          aria-controls="menu-card"
           aria-expanded="false"
+          title="Menu"
         >
-        <button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
-        <div class="search-dropdown" id="search-results" role="listbox" aria-label="Search results" hidden></div>
+          <span class="menu-icon" aria-hidden="true"></span>
+        </button>
+        <div class="hud-popover menu-popover" id="menu-card" hidden>
+          <div class="hud-brand menu-brand">
+            <h1 class="brand-title">Seclusa Transport</h1>
+            <span class="region-tag">UK</span>
+          </div>
+          <p class="hud-popover-title">Settings</p>
+          <div class="menu-list">
+            <button
+              type="button"
+              class="menu-item"
+              id="btn-sources"
+              aria-haspopup="dialog"
+              aria-controls="sheet-sources"
+              aria-expanded="false"
+            >Sources</button>
+            <button
+              type="button"
+              class="menu-item"
+              id="btn-theme"
+              aria-haspopup="dialog"
+              aria-controls="sheet-theme"
+              aria-expanded="false"
+            >Theme</button>
+            <button
+              type="button"
+              class="menu-item"
+              id="btn-lock"
+              title="Lock app and forget passphrase on this device"
+              hidden
+            >Lock</button>
+          </div>
+        </div>
       </div>
 
-      <div class="controls-row">
-        <div class="mode-group" role="group" aria-label="Transport modes">
-          <button type="button" class="mode-chip" data-mode="all" aria-pressed="false">All</button>
-          <button type="button" class="mode-chip mode-chip--plane" data-mode="plane" aria-pressed="false">
-            <span class="mode-dot mode-dot--plane" aria-hidden="true"></span>Plane
-          </button>
-          <button type="button" class="mode-chip mode-chip--bus" data-mode="bus" aria-pressed="false">
-            <span class="mode-dot mode-dot--bus" aria-hidden="true"></span>Bus
-          </button>
-          <button type="button" class="mode-chip mode-chip--train" data-mode="train" aria-pressed="false">
-            <span class="mode-dot mode-dot--train" aria-hidden="true"></span>Train
-          </button>
-          <button
-            type="button"
-            class="mode-chip mode-chip--paths"
-            data-mode="paths"
-            aria-pressed="false"
-            title="Public footpaths, bridleways, byways, and cycle routes from OpenStreetMap"
+      <div class="search-card" id="hud-card">
+        <div class="search-wrap" id="search-wrap">
+          <label class="sr-only" for="search-input">Search for a flight, bus, train, station, or UK place</label>
+          <input
+            type="text"
+            id="search-input"
+            class="search-input"
+            placeholder="Search flight, bus, train, station, or airport…"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="none"
+            spellcheck="false"
+            enterkeyhint="search"
+            inputmode="search"
+            readonly
+            data-1p-ignore="true"
+            data-lpignore="true"
+            data-bwignore="true"
+            data-form-type="other"
+            role="searchbox"
+            aria-autocomplete="list"
+            aria-controls="search-results"
+            aria-expanded="false"
           >
-            <span class="mode-dot mode-dot--paths" aria-hidden="true"></span>Paths
-          </button>
+          <button type="button" class="search-clear" id="search-clear" aria-label="Clear search" hidden>×</button>
+          <div class="search-dropdown" id="search-results" role="listbox" aria-label="Search results" hidden></div>
         </div>
+      </div>
 
-        <div class="live-controls" id="live-controls" hidden>
-          <button type="button" class="mini-btn" id="btn-refresh" title="Refresh now">Refresh</button>
-          <button type="button" class="mini-btn" id="btn-pause" aria-pressed="false" title="Pause or resume updates">Pause</button>
+      <div class="layers-float" id="layers-float">
+        <button
+          type="button"
+          class="layers-fab"
+          id="btn-layers"
+          aria-label="Map layers"
+          aria-haspopup="true"
+          aria-controls="layers-card"
+          aria-expanded="false"
+          title="Map layers"
+        >
+          <svg class="layers-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
+            <path d="M12 3.2 21 8l-9 4.8L3 8l9-4.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+            <path d="M3 12.2 12 17l9-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+            <path d="M3 16.2 12 21l9-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+        <div class="hud-popover layers-popover" id="layers-card" hidden>
+          <p class="hud-popover-title">Map layers</p>
+          <p class="hud-popover-hint">
+            Turn on Plane, Bus, Train, Paths, or All. Paths stays separate from All.
+          </p>
+          <div class="controls-row">
+            <div class="mode-group" role="group" aria-label="Transport modes">
+              <button type="button" class="mode-chip" data-mode="all" aria-pressed="false">All</button>
+              <button type="button" class="mode-chip mode-chip--plane" data-mode="plane" aria-pressed="false">
+                <span class="mode-dot mode-dot--plane" aria-hidden="true"></span>Plane
+              </button>
+              <button type="button" class="mode-chip mode-chip--bus" data-mode="bus" aria-pressed="false">
+                <span class="mode-dot mode-dot--bus" aria-hidden="true"></span>Bus
+              </button>
+              <button type="button" class="mode-chip mode-chip--train" data-mode="train" aria-pressed="false">
+                <span class="mode-dot mode-dot--train" aria-hidden="true"></span>Train
+              </button>
+              <button
+                type="button"
+                class="mode-chip mode-chip--paths"
+                data-mode="paths"
+                aria-pressed="false"
+                title="Public footpaths, bridleways, byways, and cycle routes from OpenStreetMap"
+              >
+                <span class="mode-dot mode-dot--paths" aria-hidden="true"></span>Paths
+              </button>
+            </div>
+            <div class="live-controls" id="live-controls" hidden>
+              <button type="button" class="mini-btn" id="btn-refresh" title="Refresh now">Refresh</button>
+              <button type="button" class="mini-btn" id="btn-pause" aria-pressed="false" title="Pause or resume updates">Pause</button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
@@ -209,7 +249,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.3.2</span>
+      · <span id="app-version">v0.3.3</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -328,7 +368,7 @@
           <strong>Planes — adsb.lol</strong>
           <span class="source-licence">Free map licence</span>
         </div>
-        <p class="source-desc">A wide picture of planes over the UK. They do not see the town name on your screen. Not for flying.</p>
+        <p class="source-desc">Planes around the map centre (up to 250 nautical miles). They see that area, not a town name. Not for flying. Coverage depends on volunteer radio receivers.</p>
         <p class="source-credit">Aircraft positions were obtained from adsb.lol and are available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="noopener noreferrer">Open Database Licence</a>.</p>
       </article>
 
@@ -361,7 +401,7 @@
           <strong>Paths and cycle routes — OpenStreetMap</strong>
           <span class="source-licence">Free map</span>
         </div>
-        <p class="source-desc">Footpaths, bridleways, and signed cycle routes for the area on screen. Paths is its own button. They can see that area. Check the signs.</p>
+        <p class="source-desc">Footpaths, bridleways, cycleways, and signed cycle routes for the area on screen (worldwide OpenStreetMap tags; UK rights of way included). Paths is its own button. They can see that area. Check the signs.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
     </div>

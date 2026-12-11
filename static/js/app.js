@@ -52,7 +52,7 @@
   };
 
   var remoteCache = {
-    plane: { vehicles: [], fetchedAt: null, ts: 0, source: null },
+    plane: { vehicles: [], fetchedAt: null, ts: 0, circleKey: "", source: null },
     train: { vehicles: [], fetchedAt: null, ts: 0, source: null },
     bus: { vehicles: [], fetchedAt: null, ts: 0, bboxKey: "", source: null }
   };
@@ -69,6 +69,8 @@
   var map = null;
   var pollTimer = null;
   var activeFetch = null;
+  var viewFetchTimer = null;
+  var VIEW_FETCH_DEBOUNCE_MS = 450;
   var pathsTimer = null;
   var pathsFetch = null;
 
@@ -267,6 +269,37 @@
       var on = mode === "all" ? allOn : (mode === "paths" ? !!state.paths : !!state.modes[mode]);
       btn.setAttribute("aria-pressed", String(on));
     });
+    var layersBtn = $("btn-layers");
+    if (layersBtn) {
+      var anyOn = allOn || !!state.paths || window.TransportSearch.activeModesList(state.modes).length > 0;
+      layersBtn.classList.toggle("is-active", anyOn);
+    }
+  }
+
+  function closeHudPopovers() {
+    var layers = $("layers-card");
+    var menu = $("menu-card");
+    var layersBtn = $("btn-layers");
+    var menuBtn = $("btn-menu");
+    if (layers) layers.hidden = true;
+    if (menu) menu.hidden = true;
+    if (layersBtn) layersBtn.setAttribute("aria-expanded", "false");
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
+  }
+
+  function toggleHudPopover(which) {
+    var layers = $("layers-card");
+    var menu = $("menu-card");
+    var layersBtn = $("btn-layers");
+    var menuBtn = $("btn-menu");
+    if (!layers || !menu) return;
+    var openLayers = which === "layers" && layers.hidden;
+    var openMenu = which === "menu" && menu.hidden;
+    layers.hidden = !openLayers;
+    menu.hidden = !openMenu;
+    if (layersBtn) layersBtn.setAttribute("aria-expanded", String(openLayers));
+    if (menuBtn) menuBtn.setAttribute("aria-expanded", String(openMenu));
+    if (openLayers || openMenu) closeSearchDropdown();
   }
 
   function renderPathsLegend() {
@@ -439,12 +472,23 @@
       try { activeFetch.abort(); } catch (err) { /* ignore */ }
       activeFetch = null;
     }
+    state.loading = false;
+    window.clearTimeout(viewFetchTimer);
+    viewFetchTimer = null;
     if (pathsFetch && pathsFetch.abort) {
       try { pathsFetch.abort(); } catch (err2) { /* ignore */ }
     }
     pathsFetch = null;
     window.clearTimeout(pathsTimer);
     pathsTimer = null;
+  }
+
+  function scheduleVehicleFetch(forceRefresh) {
+    window.clearTimeout(viewFetchTimer);
+    viewFetchTimer = window.setTimeout(function () {
+      viewFetchTimer = null;
+      fetchVehicles(!!forceRefresh);
+    }, VIEW_FETCH_DEBOUNCE_MS);
   }
 
   function stopPolling() {
@@ -493,6 +537,31 @@
     for (var i = 0; i < incoming.length; i++) {
       var item = incoming[i];
       if (item && active[item.type]) vehicles.push(item);
+    }
+
+    var rawSourcesEarly = payload.sources && typeof payload.sources === "object" ? payload.sources : {};
+    var feedErrored = false;
+    Object.keys(rawSourcesEarly).forEach(function (k) {
+      if (rawSourcesEarly[k] && rawSourcesEarly[k].error) feedErrored = true;
+    });
+    // Zoom/pan can race into a rate-limited empty snapshot. Keep the last good
+    // markers (clipped to the new view) so the map does not go blank for ~1 min.
+    if (vehicles.length === 0 && previous.length > 0 && feedErrored) {
+      var keepBbox = map && map.getBbox ? map.getBbox() : null;
+      var FeedsKeep = window.TransportFeeds;
+      for (var k = 0; k < previous.length; k++) {
+        var prevItem = previous[k];
+        if (!prevItem || !active[prevItem.type]) continue;
+        if (
+          keepBbox &&
+          FeedsKeep &&
+          typeof FeedsKeep.inBbox === "function" &&
+          !FeedsKeep.inBbox(prevItem.lat, prevItem.lon, keepBbox)
+        ) {
+          continue;
+        }
+        vehicles.push(prevItem);
+      }
     }
 
     var truncated = payload.meta && payload.meta.truncated;
@@ -743,21 +812,136 @@
     });
   }
 
+  function planeCircleFromMap(view, bbox) {
+    var lat = view && typeof view.lat === "number" ? view.lat : 54;
+    var lon = view && typeof view.lon === "number" ? view.lon : -2.2;
+    var halfLat = bbox ? Math.abs(bbox.north - bbox.south) / 2 : 4;
+    var halfLon = bbox ? Math.abs(bbox.east - bbox.west) / 2 : 4;
+    var nmLat = halfLat * 60;
+    var nmLon = halfLon * 60 * Math.max(0.2, Math.cos((lat * Math.PI) / 180));
+    var dist = Math.ceil(Math.sqrt(nmLat * nmLat + nmLon * nmLon) * 1.2);
+    if (!Number.isFinite(dist) || dist < 30) dist = 30;
+    if (dist > 250) dist = 250;
+    return { lat: lat, lon: lon, dist: dist };
+  }
+
+  function fetchRemotePlanes(view, bbox, forceRefresh, signal) {
+    var Feeds = window.TransportFeeds;
+    var sourceName = Feeds.ADSB_SOURCE_NAME;
+    var circle = planeCircleFromMap(view, bbox);
+    var circleKey =
+      circle.lat.toFixed(1) + "," + circle.lon.toFixed(1) + "," + String(circle.dist);
+    var slot = remoteCache.plane;
+    var ttlMs = typeof CFG.planeCacheTtlMs === "number" ? CFG.planeCacheTtlMs : 45000;
+
+    if (!forceRefresh && slot.ts && slot.circleKey === circleKey && (Date.now() - slot.ts) < ttlMs) {
+      return Promise.resolve({
+        mode: "plane",
+        vehicles: slot.vehicles,
+        fetchedAt: slot.fetchedAt,
+        source: slot.source || { name: sourceName, live: true, standIn: false }
+      });
+    }
+
+    if (!WORKER_URL) {
+      return Promise.resolve({
+        mode: "plane",
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: "Worker URL not configured" }
+      });
+    }
+
+    var path = "/api/planes"
+      + "?lat=" + encodeURIComponent(circle.lat.toFixed(4))
+      + "&lon=" + encodeURIComponent(circle.lon.toFixed(4))
+      + "&dist=" + encodeURIComponent(String(circle.dist));
+
+    return window.fetch(WORKER_URL + path, {
+      method: "GET",
+      cache: "no-store",
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      headers: { "X-Access-Key": state.passphrase },
+      signal: signal
+    }).then(function (resp) {
+      if (resp.status === 401) {
+        var authErr = new Error("Unauthorized");
+        authErr.code = "AUTH_FAILED";
+        throw authErr;
+      }
+      if (resp.status === 429) {
+        var wait = resp.headers.get("Retry-After");
+        var msg = wait ? "Rate-limited; retrying in " + wait + "s" : "Rate-limited; retrying shortly";
+        if (slot.ts && (Date.now() - slot.ts) < 300000 && slot.vehicles.length) {
+          return {
+            mode: "plane",
+            vehicles: slot.vehicles,
+            fetchedAt: slot.fetchedAt,
+            source: { name: sourceName, live: true, standIn: false, stale: true, error: msg }
+          };
+        }
+        return {
+          mode: "plane",
+          vehicles: [],
+          fetchedAt: null,
+          source: { name: sourceName, live: true, standIn: false, error: msg }
+        };
+      }
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var stale = resp.headers.get("X-Seclusa-Stale") === "1";
+      var notice = resp.headers.get("X-Seclusa-Notice") || "";
+      var cachedAt = resp.headers.get("X-Seclusa-Cached-At") || null;
+      return resp.json().then(function (raw) {
+        var parsed = Feeds.parseReadsbPayload(raw, { sourceName: sourceName, nowMs: Date.now() });
+        var iso = cachedAt || new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+        var sourceInfo = {
+          name: sourceName,
+          live: true,
+          standIn: false,
+          coverage: "Up to " + circle.dist + " NM around the map centre"
+        };
+        if (stale) sourceInfo.stale = true;
+        if (notice) sourceInfo.error = notice;
+        slot.vehicles = parsed;
+        slot.fetchedAt = iso;
+        slot.ts = Date.now();
+        slot.circleKey = circleKey;
+        slot.source = sourceInfo;
+        return { mode: "plane", vehicles: parsed, fetchedAt: iso, source: sourceInfo };
+      });
+    }).catch(function (err) {
+      if (err && (err.name === "AbortError" || err.code === "AUTH_FAILED")) throw err;
+      if (slot.ts && (Date.now() - slot.ts) < 300000 && slot.vehicles.length) {
+        return {
+          mode: "plane",
+          vehicles: slot.vehicles,
+          fetchedAt: slot.fetchedAt,
+          source: {
+            name: sourceName,
+            live: true,
+            standIn: false,
+            stale: true,
+            error: "Using cached snapshot"
+          }
+        };
+      }
+      return {
+        mode: "plane",
+        vehicles: [],
+        fetchedAt: null,
+        source: { name: sourceName, live: true, standIn: false, error: err && err.message ? err.message : "Feed unavailable" }
+      };
+    });
+  }
+
   function fetchVehiclesRemote(active, bbox, controller, forceRefresh) {
     var Feeds = window.TransportFeeds;
     var view = map.getView();
     var tasks = [];
 
     if (active.indexOf("plane") !== -1) {
-      tasks.push(fetchWorkerFeed(
-        "plane",
-        "/api/planes",
-        Feeds.parseReadsbPayload,
-        Feeds.ADSB_SOURCE_NAME,
-        typeof CFG.planeCacheTtlMs === "number" ? CFG.planeCacheTtlMs : 45000,
-        forceRefresh,
-        controller.signal
-      ));
+      tasks.push(fetchRemotePlanes(view, bbox, forceRefresh, controller.signal));
     }
     if (active.indexOf("train") !== -1) {
       tasks.push(fetchWorkerFeed(
@@ -1120,7 +1304,7 @@
           id: "action-search-uk",
           label: "Search across UK for \"" + q + "\"",
           meta: IS_REMOTE
-            ? "Planes and trains use the loaded UK snapshot. Buses only match the area already on the map."
+            ? "Planes use the loaded map-area snapshot. Trains are UK-wide. Buses only match the area already on the map."
             : "Checks active modes (" + activeModes.join(", ") + ") outside current map area",
           query: q
         });
@@ -1427,6 +1611,7 @@
 
   function openSheet(id) {
     closeSheets();
+    closeHudPopovers();
     var sheet = $(id);
     var scrim = $("scrim");
     if (!sheet || !scrim) return;
@@ -1980,7 +2165,7 @@
     state.fetchedAt = null;
     state.paused = false;
     state.loading = false;
-    remoteCache.plane = { vehicles: [], fetchedAt: null, ts: 0, source: null };
+    remoteCache.plane = { vehicles: [], fetchedAt: null, ts: 0, circleKey: "", source: null };
     remoteCache.train = { vehicles: [], fetchedAt: null, ts: 0, source: null };
     remoteCache.bus = { vehicles: [], fetchedAt: null, ts: 0, bboxKey: "", source: null };
     renderModeButtons();
@@ -2111,7 +2296,7 @@
       tilesEnabled: !IS_REMOTE,
       onViewChange: function () {
         if (!state.locked && window.TransportSearch.activeModesList(state.modes).length > 0 && !state.paused) {
-          fetchVehicles(false);
+          scheduleVehicleFetch(false);
         }
         if (!state.locked && state.paths) schedulePathsFetch(false);
       },
@@ -2251,7 +2436,15 @@
       }
     });
 
-    // Theme, Sources, Lock & Passphrase Gate controls
+    // Layers card, hamburger menu, Theme / Sources / Lock
+    $("btn-layers").addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      toggleHudPopover("layers");
+    });
+    $("btn-menu").addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      toggleHudPopover("menu");
+    });
     $("btn-theme").addEventListener("click", function () { openSheet("sheet-theme"); });
     $("btn-sources").addEventListener("click", function () { openSheet("sheet-sources"); });
     $("scrim").addEventListener("click", closeSheets);
@@ -2259,10 +2452,21 @@
     var lockBtn = $("btn-lock");
     if (lockBtn) {
       lockBtn.addEventListener("click", function () {
+        closeHudPopovers();
         lockApp("");
         toast("Locked");
       });
     }
+
+    document.addEventListener("click", function (ev) {
+      var search = $("hud-card");
+      var menu = $("menu-float");
+      var layers = $("layers-float");
+      var inSearch = search && search.contains(ev.target);
+      var inMenu = menu && menu.contains(ev.target);
+      var inLayers = layers && layers.contains(ev.target);
+      if (!inSearch && !inMenu && !inLayers) closeHudPopovers();
+    });
 
     var gateThemeBtn = $("btn-gate-theme");
     if (gateThemeBtn) {
@@ -2322,11 +2526,13 @@
       toast("Local data cleared");
     });
 
-    // Global Escape closes sheet or vehicle card
+    // Global Escape closes sheet, HUD popover, or vehicle card
     document.addEventListener("keydown", function (ev) {
       if (ev.key !== "Escape") return;
       if (state.openSheetId) {
         closeSheets();
+      } else if (($("layers-card") && !$("layers-card").hidden) || ($("menu-card") && !$("menu-card").hidden)) {
+        closeHudPopovers();
       } else if (state.selectedId) {
         selectVehicle(null);
       }

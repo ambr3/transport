@@ -489,6 +489,18 @@ class LiveProviderParserTests(unittest.TestCase):
         self.assertEqual(res["vehicles"], [])
         self.assertIn("upstream down", res["sources"]["plane"]["error"])
 
+    def test_circle_from_bbox_follows_viewport(self) -> None:
+        from proxy.providers.adsb import circle_from_bbox
+
+        lat, lon, dist = circle_from_bbox((48.8, 2.2, 48.95, 2.45))
+        self.assertAlmostEqual(lat, 48.875, places=3)
+        self.assertAlmostEqual(lon, 2.325, places=3)
+        self.assertGreaterEqual(dist, 30)
+        self.assertLessEqual(dist, 250)
+        # No bbox → UK fallback
+        flat, flon, fdist = circle_from_bbox(None)
+        self.assertEqual((flat, flon, fdist), (54.0, -2.2, 250))
+
     def test_readsb_parses_adsb_lol_and_local_aircraft_json(self) -> None:
         self.assertEqual(
             infer_adsb_source_name("https://api.adsb.lol/v2/point/{lat}/{lon}/{dist}"),
@@ -584,6 +596,23 @@ class LiveProviderParserTests(unittest.TestCase):
         empty_prov.fetch_vehicles(["plane"], bbox=(53.0, -3.0, 54.0, -1.0), now=2010.0)
         self.assertEqual(empty_calls, 1)
 
+        # Remote circle URL follows the viewport centre (worldwide), not a fixed UK point.
+        remote_urls: list[str] = []
+
+        def fake_remote(url: str, ua: str, timeout: float) -> dict:
+            remote_urls.append(url)
+            return {"now": 1795469400000, "ac": []}
+
+        remote_prov = ReadsbProvider(
+            url_template="https://api.adsb.lol/v2/point/{lat}/{lon}/{dist}",
+            cache_ttl_seconds=35,
+            fetcher=fake_remote,
+        )
+        remote_prov.fetch_vehicles(["plane"], bbox=(40.7, -74.05, 40.85, -73.9), now=3000.0)
+        self.assertEqual(len(remote_urls), 1)
+        self.assertIn("/40.775/-73.975/", remote_urls[0])
+        self.assertIn("map centre", remote_prov.fetch_vehicles(["plane"], bbox=(40.7, -74.05, 40.85, -73.9), now=3010.0)["sources"]["plane"]["coverage"])
+
 
 class BoardNormalizerTests(unittest.TestCase):
     def test_station_and_board_normalizers(self) -> None:
@@ -677,9 +706,15 @@ class PathsNormalizerTests(unittest.TestCase):
                         "geometry": [{"lat": 50.97, "lon": 0.091}, {"lat": 50.971, "lon": 0.092}],
                     },
                     {
+                        "type": "way",
+                        "id": 4,
+                        "tags": {"highway": "footway"},
+                        "geometry": [{"lat": 50.972, "lon": 0.093}, {"lat": 50.973, "lon": 0.094}],
+                    },
+                    {
                         "type": "relation",
                         "id": 9,
-                        "tags": {"type": "route", "route": "bicycle", "network": "ncn", "ref": "21"},
+                        "tags": {"type": "route", "route": "bicycle", "network": "icn", "ref": "EV1"},
                         "members": [
                             {
                                 "type": "way",
@@ -694,7 +729,12 @@ class PathsNormalizerTests(unittest.TestCase):
         kinds = {f["kind"] for f in features}
         self.assertIn("bridleway", kinds)
         self.assertIn("cycleway", kinds)
+        self.assertIn("footpath", kinds)
         self.assertIn("cycle_route", kinds)
+        self.assertEqual(
+            next(f for f in features if f["kind"] == "cycle_route")["network"],
+            "icn",
+        )
 
     def test_cycle_route_joins_way_geometry(self) -> None:
         from proxy.paths import normalize_overpass

@@ -1,5 +1,6 @@
 /*
- * UK rights of way + cycle route helpers (OpenStreetMap / Overpass).
+ * Paths + cycle route helpers (OpenStreetMap / Overpass).
+ * Worldwide highway tags; UK designations and signed cycle networks included.
  * Mirrors proxy/paths.py kinds for client-side paint and legend labels.
  */
 (function (root) {
