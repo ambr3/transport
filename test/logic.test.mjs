@@ -586,7 +586,10 @@ test("PWA manifest, service worker precache, and home screen icons are complete"
   const manifest = JSON.parse(readFileSync(join(appRoot, "manifest.json"), "utf8"));
   assert.equal(manifest.name, "Seclusa Transport");
   assert.equal(manifest.display, "standalone");
-  assert.equal(manifest.start_url, "./");
+  // Absolute paths so sibling apps on ambr3.github.io (e.g. Weather) do not capture Transport.
+  assert.equal(manifest.id, "/transport/");
+  assert.equal(manifest.start_url, "/transport/");
+  assert.equal(manifest.scope, "/transport/");
   assert.equal(manifest.background_color, "#ffffff");
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 4);
 
