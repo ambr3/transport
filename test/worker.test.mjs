@@ -312,6 +312,130 @@ test("/api/paths falls back to ways when the cycle-route query has no elements",
   assert.ok(calls > 1);
 });
 
+test("/api/places requires passphrase and returns normalized Overpass POIs", async () => {
+  const { normalizeOverpassPlaces } = await import("../worker/worker.js");
+  const features = normalizeOverpassPlaces({
+    elements: [
+      {
+        type: "node",
+        id: 9,
+        lat: 50.97,
+        lon: 0.09,
+        tags: { amenity: "cafe", name: "Bean", cuisine: "coffee_shop" },
+      },
+      {
+        type: "way",
+        id: 3,
+        center: { lat: 50.971, lon: 0.091 },
+        tags: { leisure: "park", name: "Green" },
+      },
+    ],
+  });
+  assert.equal(features[0].kind, "cafe");
+  assert.equal(features[1].kind, "park");
+
+  let calls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({
+          elements: [
+            {
+              type: "node",
+              id: 11,
+              lat: 50.97,
+              lon: 0.09,
+              tags: { amenity: "restaurant", name: "Noodles" },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+
+  const denied = await handler(
+    new Request("https://worker.example.workers.dev/api/places?south=50.95&west=0.08&north=51&east=0.12", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong" },
+    }),
+    ENV
+  );
+  assert.equal(denied.status, 401);
+  assert.equal(calls, 0);
+
+  const ok = await handler(
+    new Request("https://worker.example.workers.dev/api/places?south=50.95&west=0.08&north=51&east=0.12", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.features[0].kind, "restaurant");
+  assert.equal(calls, 1);
+});
+
+test("/api/geocode uses Nominatim then Photon fallback", async () => {
+  const { normalizeNominatimResults, normalizePhotonResults } = await import("../worker/worker.js");
+  const nom = normalizeNominatimResults([
+    { display_name: "Paris, France", lat: "48.8566", lon: "2.3522", osm_type: "relation", osm_id: 1, type: "city" },
+  ]);
+  assert.equal(nom[0].label, "Paris, France");
+  assert.equal(nom[0].zoom, 11);
+
+  const pho = normalizePhotonResults({
+    features: [
+      {
+        geometry: { type: "Point", coordinates: [2.35, 48.85] },
+        properties: { name: "Paris", country: "France", osm_type: "N", osm_id: 2, type: "city" },
+      },
+    ],
+  });
+  assert.ok(pho[0].label.includes("Paris"));
+
+  let calls = [];
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls.push(String(url));
+      if (String(url).includes("nominatim")) {
+        return new Response("oops", { status: 503 });
+      }
+      return new Response(
+        JSON.stringify({
+          features: [
+            {
+              geometry: { type: "Point", coordinates: [139.69, 35.68] },
+              properties: { name: "Tokyo", country: "Japan", type: "city", osm_id: 5 },
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+
+  const denied = await handler(
+    new Request("https://worker.example.workers.dev/api/geocode?q=Tokyo", {
+      headers: { Origin: ORIGIN, "X-Access-Key": "wrong" },
+    }),
+    ENV
+  );
+  assert.equal(denied.status, 401);
+
+  const ok = await handler(
+    new Request("https://worker.example.workers.dev/api/geocode?q=Tokyo", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.source, "Photon");
+  assert.ok(body.results[0].label.includes("Tokyo"));
+  assert.equal(calls.length, 2);
+});
+
 test("/api/stations and boards require passphrase and forward to railinfo", async () => {
   const calls = [];
   const handler = createWorkerHandler({

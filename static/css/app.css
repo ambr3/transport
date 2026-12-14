@@ -11,6 +11,7 @@
   --mode-bus: #b45309;
   --mode-train: #157347;
   --mode-paths: #0f766e;
+  --mode-places: #ea580c;
   --hud-bg: color-mix(in srgb, var(--surface) 94%, transparent);
   --hud-shadow: 0 6px 24px rgba(0, 0, 0, 0.16), 0 1px 3px rgba(0, 0, 0, 0.12);
 }
@@ -20,6 +21,7 @@
   --mode-bus: #d97706;
   --mode-train: #34d399;
   --mode-paths: #2dd4bf;
+  --mode-places: #fb923c;
   --hud-bg: color-mix(in srgb, var(--surface) 92%, transparent);
   --hud-shadow: 0 8px 28px rgba(0, 0, 0, 0.55), 0 1px 3px rgba(0, 0, 0, 0.4);
 }
@@ -501,6 +503,7 @@ html[data-theme="dark"] .map-tiles {
 .search-item-tag--plane { border-color: var(--mode-plane); color: var(--mode-plane); }
 .search-item-tag--bus { border-color: var(--mode-bus); color: var(--mode-bus); }
 .search-item-tag--train { border-color: var(--mode-train); color: var(--mode-train); }
+.search-item-tag--place { border-color: var(--mode-places); color: var(--mode-places); }
 
 .search-empty {
   padding: 10px 8px;
@@ -578,6 +581,11 @@ html[data-theme="dark"] .map-tiles {
   background: color-mix(in srgb, var(--mode-paths) 9%, var(--surface));
 }
 
+.mode-chip--places:not([aria-pressed="true"]) {
+  border-color: color-mix(in srgb, var(--mode-places) 58%, var(--border-strong));
+  background: color-mix(in srgb, var(--mode-places) 9%, var(--surface));
+}
+
 .mode-chip--plane[aria-pressed="true"] {
   background: var(--mode-plane);
   border-color: var(--mode-plane);
@@ -602,6 +610,12 @@ html[data-theme="dark"] .map-tiles {
   color: #ffffff;
 }
 
+.mode-chip--places[aria-pressed="true"] {
+  background: var(--mode-places);
+  border-color: var(--mode-places);
+  color: #ffffff;
+}
+
 .mode-dot {
   width: 8px;
   height: 8px;
@@ -613,6 +627,7 @@ html[data-theme="dark"] .map-tiles {
 .mode-dot--bus { background: var(--mode-bus); }
 .mode-dot--train { background: var(--mode-train); }
 .mode-dot--paths { background: var(--mode-paths); }
+.mode-dot--places { background: var(--mode-places); }
 
 .paths-legend {
   pointer-events: none;
@@ -659,6 +674,53 @@ html[data-theme="dark"] .map-tiles {
 .paths-legend-swatch--boat { background: #22c55e; }
 .paths-legend-swatch--cycle_route { background: #14b8a6; }
 .paths-legend-swatch--cycleway { background: #2dd4bf; }
+
+.places-legend {
+  pointer-events: none;
+  max-width: min(100%, 440px);
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--hud-bg);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow);
+  font-size: 11px;
+  color: var(--text-dim);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+}
+
+.places-legend[hidden] {
+  display: none !important;
+}
+
+.places-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.places-legend-label {
+  display: inline;
+}
+
+.places-legend-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+  background: #ea580c;
+  box-shadow: 0 0 0 1.5px #ffffff;
+}
+
+.places-legend-swatch--restaurant { background: #ea580c; }
+.places-legend-swatch--cafe { background: #c2410c; }
+.places-legend-swatch--pub { background: #b45309; }
+.places-legend-swatch--museum { background: #7c3aed; }
+.places-legend-swatch--park { background: #16a34a; }
+.places-legend-swatch--attraction { background: #8b5cf6; }
 
 .mode-chip[aria-pressed="true"] .mode-dot {
   background: #ffffff;
@@ -795,6 +857,7 @@ html[data-theme="dark"] .map-tiles {
 .vehicle-card[data-mode="plane"] { border-left-color: var(--mode-plane); }
 .vehicle-card[data-mode="bus"] { border-left-color: var(--mode-bus); }
 .vehicle-card[data-mode="train"] { border-left-color: var(--mode-train); }
+.vehicle-card[data-mode="places"] { border-left-color: var(--mode-places); }
 
 @media (min-width: 780px) {
   .vehicle-card {
@@ -837,6 +900,7 @@ html[data-theme="dark"] .map-tiles {
 .card-mode-badge--plane { background: var(--mode-plane); }
 .card-mode-badge--bus { background: var(--mode-bus); }
 .card-mode-badge--train { background: var(--mode-train); }
+.card-mode-badge--places { background: var(--mode-places); }
 
 .card-titles {
   min-width: 0;
@@ -1666,6 +1730,17 @@ ul.source-warnings li + li {
   .paths-legend-swatch {
     width: 16px;
     height: 4px;
+  }
+
+  .places-legend {
+    max-width: 100%;
+    padding: 5px 8px;
+    gap: 6px;
+    font-size: 10.5px;
+  }
+
+  .places-legend-label {
+    display: none;
   }
 
   .vehicle-card {

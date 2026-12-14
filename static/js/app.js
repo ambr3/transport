@@ -32,6 +32,10 @@
     paths: false,
     pathFeatures: [],
     pathError: null,
+    places: false,
+    placeFeatures: [],
+    placeError: null,
+    selectedPlaceId: null,
     vehicles: [],
     sources: {},
     meta: null,
@@ -73,6 +77,8 @@
   var VIEW_FETCH_DEBOUNCE_MS = 450;
   var pathsTimer = null;
   var pathsFetch = null;
+  var placesTimer = null;
+  var placesFetch = null;
 
   // ------------------------------------------------------------------ utils
 
@@ -103,6 +109,7 @@
     if (mode === "plane") return "Plane";
     if (mode === "bus") return "Bus";
     if (mode === "train") return "Train";
+    if (mode === "places") return "Place";
     return "Transport";
   }
 
@@ -139,7 +146,7 @@
     var pauseBtn = $("btn-pause");
     var active = window.TransportSearch.activeModesList(state.modes);
 
-    if (liveControls) liveControls.hidden = active.length === 0 && !state.paths;
+    if (liveControls) liveControls.hidden = active.length === 0 && !state.paths && !state.places;
     if (pauseBtn) {
       pauseBtn.setAttribute("aria-pressed", String(state.paused));
       pauseBtn.textContent = state.paused ? "Resume" : "Pause";
@@ -179,9 +186,11 @@
     }
 
     if (feedSummary) {
-      feedSummary.textContent = active.length > 0 && sourceLabel
-        ? sourceLabel
-        : "None switched on yet";
+      var feedBits = [];
+      if (active.length > 0 && sourceLabel) feedBits.push(sourceLabel);
+      if (state.paths) feedBits.push("OpenStreetMap paths");
+      if (state.places) feedBits.push("OpenStreetMap places");
+      feedSummary.textContent = feedBits.length ? feedBits.join(" · ") : "None switched on yet";
     }
 
     if (!pill) return;
@@ -193,18 +202,30 @@
       return;
     }
 
-    if (active.length === 0 && !state.paths) {
+    if (active.length === 0 && !state.paths && !state.places) {
       pill.classList.add("is-idle");
-      pill.textContent = "Select Plane, Bus, Train, Paths, or All to show the map layers you want.";
+      pill.textContent = "Map only · search towns — or turn on Plane, Bus, Train, Paths, Places";
       return;
     }
-    if (active.length === 0 && state.paths) {
-      if (state.pathError) {
-        pill.classList.add("is-warn");
-        pill.textContent = "Paths: " + state.pathError;
-      } else {
-        pill.textContent = (state.pathFeatures.length || 0) + " path lines · OpenStreetMap";
+    if (active.length === 0 && (state.paths || state.places)) {
+      var bits = [];
+      if (state.paths) {
+        if (state.pathError) {
+          pill.classList.add("is-warn");
+          bits.push("Paths: " + state.pathError);
+        } else {
+          bits.push((state.pathFeatures.length || 0) + " path lines");
+        }
       }
+      if (state.places) {
+        if (state.placeError) {
+          pill.classList.add("is-warn");
+          bits.push("Places: " + state.placeError);
+        } else {
+          bits.push((state.placeFeatures.length || 0) + " places");
+        }
+      }
+      pill.textContent = bits.join(" · ") + " · OpenStreetMap";
       return;
     }
 
@@ -247,17 +268,25 @@
       return;
     }
 
-    var pathsPart = "";
+    var extraPart = "";
     if (state.paths) {
       if (state.pathError) {
         pill.classList.add("is-warn");
-        pathsPart = " · Paths: " + state.pathError;
+        extraPart += " · Paths: " + state.pathError;
       } else {
-        pathsPart = " · " + (state.pathFeatures.length || 0) + " paths";
+        extraPart += " · " + (state.pathFeatures.length || 0) + " paths";
+      }
+    }
+    if (state.places) {
+      if (state.placeError) {
+        pill.classList.add("is-warn");
+        extraPart += " · Places: " + state.placeError;
+      } else {
+        extraPart += " · " + (state.placeFeatures.length || 0) + " places";
       }
     }
 
-    pill.textContent = countText + sourcePart + timePart + pathsPart;
+    pill.textContent = countText + sourcePart + timePart + extraPart;
   }
 
   // ----------------------------------------------------------- mode toggles
@@ -266,12 +295,19 @@
     var allOn = window.TransportSearch.isAllActive(state.modes);
     document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
       var mode = btn.getAttribute("data-mode");
-      var on = mode === "all" ? allOn : (mode === "paths" ? !!state.paths : !!state.modes[mode]);
+      var on = mode === "all"
+        ? allOn
+        : mode === "paths"
+          ? !!state.paths
+          : mode === "places"
+            ? !!state.places
+            : !!state.modes[mode];
       btn.setAttribute("aria-pressed", String(on));
     });
     var layersBtn = $("btn-layers");
     if (layersBtn) {
-      var anyOn = allOn || !!state.paths || window.TransportSearch.activeModesList(state.modes).length > 0;
+      var anyOn = allOn || !!state.paths || !!state.places ||
+        window.TransportSearch.activeModesList(state.modes).length > 0;
       layersBtn.classList.toggle("is-active", anyOn);
     }
   }
@@ -428,11 +464,79 @@
     renderStatus();
   }
 
+  function renderPlacesLegend() {
+    var box = $("places-legend");
+    if (!box) return;
+    box.replaceChildren();
+    if (!state.places) {
+      box.hidden = true;
+      return;
+    }
+    var Places = window.TransportPlaces;
+    if (!Places) {
+      box.hidden = true;
+      return;
+    }
+    var order = ["restaurant", "cafe", "pub", "museum", "park", "attraction"];
+    var names = [];
+    order.forEach(function (kind) {
+      var item = document.createElement("span");
+      item.className = "places-legend-item";
+      var kindName = Places.KIND_LABELS[kind] || kind;
+      names.push(kindName);
+      var sw = document.createElement("span");
+      sw.className = "places-legend-swatch places-legend-swatch--" + kind;
+      sw.setAttribute("data-kind", kind);
+      sw.title = kindName;
+      var label = document.createElement("span");
+      label.className = "places-legend-label";
+      label.textContent = kindName;
+      item.appendChild(sw);
+      item.appendChild(label);
+      box.appendChild(item);
+    });
+    box.setAttribute("aria-label", "Places legend: " + names.join(", "));
+    box.hidden = false;
+  }
+
+  function setPlacesEnabled(on) {
+    state.places = !!on;
+    renderModeButtons();
+    renderPlacesLegend();
+    if (!state.places) {
+      abortPlacesFetch();
+      state.placeFeatures = [];
+      state.placeError = null;
+      state.selectedPlaceId = null;
+      if (map) {
+        map.setPlaces([]);
+        map.setSelectedPlaceId(null);
+      }
+      var card = $("vehicle-card");
+      if (card && card.getAttribute("data-mode") === "places") {
+        card.hidden = true;
+        card.removeAttribute("data-mode");
+      }
+      renderStatus();
+      return;
+    }
+    schedulePlacesFetch(true);
+    renderStatus();
+  }
+
   function schedulePathsFetch(immediate) {
     window.clearTimeout(pathsTimer);
     if (!state.paths || state.locked || state.offline) return;
     pathsTimer = window.setTimeout(function () {
       fetchPaths();
+    }, immediate ? 50 : 450);
+  }
+
+  function schedulePlacesFetch(immediate) {
+    window.clearTimeout(placesTimer);
+    if (!state.places || state.locked || state.offline) return;
+    placesTimer = window.setTimeout(function () {
+      fetchPlaces();
     }, immediate ? 50 : 450);
   }
 
@@ -510,6 +614,79 @@
     });
   }
 
+  function fetchPlaces() {
+    if (!state.places || !map || state.locked || state.offline) return;
+    var Places = window.TransportPlaces;
+    if (!Places) return;
+    var view = map.getView();
+    var bbox = map.getBbox();
+    if (!Places.canFetch(view.zoom, bbox)) {
+      state.placeFeatures = [];
+      state.placeError = "Zoom in to load places";
+      if (map) map.setPlaces([]);
+      renderStatus();
+      return;
+    }
+    var url;
+    if (IS_REMOTE) {
+      if (!WORKER_URL || !state.passphrase) return;
+      url = WORKER_URL + "/api/places"
+        + "?south=" + encodeURIComponent(bbox.south)
+        + "&west=" + encodeURIComponent(bbox.west)
+        + "&north=" + encodeURIComponent(bbox.north)
+        + "&east=" + encodeURIComponent(bbox.east);
+    } else {
+      url = "./api/places"
+        + "?south=" + encodeURIComponent(bbox.south)
+        + "&west=" + encodeURIComponent(bbox.west)
+        + "&north=" + encodeURIComponent(bbox.north)
+        + "&east=" + encodeURIComponent(bbox.east);
+    }
+    if (placesFetch && placesFetch.abort) {
+      try { placesFetch.abort(); } catch (abortErr) { /* ignore */ }
+    }
+    var controller = typeof AbortController === "function" ? new AbortController() : null;
+    placesFetch = controller;
+    var placesReq = (state.placesReq || 0) + 1;
+    state.placesReq = placesReq;
+    var headers = {};
+    if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
+    window.fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: IS_REMOTE ? "omit" : "same-origin",
+      referrerPolicy: "no-referrer",
+      headers: headers,
+      signal: controller ? controller.signal : undefined
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          throw new Error((body && body.error) || ("HTTP " + resp.status));
+        });
+      }
+      return resp.json();
+    }).then(function (raw) {
+      if (placesReq !== state.placesReq || !state.places || state.locked) return;
+      if (placesFetch === controller) placesFetch = null;
+      var features = Places.normalizeFeatures(raw);
+      state.placeFeatures = features;
+      state.placeError = null;
+      if (map) map.setPlaces(features);
+      renderStatus();
+    }).catch(function (err) {
+      if (err && err.name === "AbortError") return;
+      if (placesReq !== state.placesReq || !state.places || state.locked) return;
+      if (placesFetch === controller) placesFetch = null;
+      state.placeError = err && err.message ? err.message : "Places failed";
+      renderStatus();
+      window.clearTimeout(placesTimer);
+      placesTimer = window.setTimeout(function () {
+        placesTimer = null;
+        if (state.places && !state.locked && !state.offline) fetchPlaces();
+      }, 4000);
+    });
+  }
+
   function setModes(nextModes) {
     state.modes = nextModes;
     renderModeButtons();
@@ -558,6 +735,15 @@
     pathsFetch = null;
     window.clearTimeout(pathsTimer);
     pathsTimer = null;
+  }
+
+  function abortPlacesFetch() {
+    if (placesFetch && placesFetch.abort) {
+      try { placesFetch.abort(); } catch (err) { /* ignore */ }
+    }
+    placesFetch = null;
+    window.clearTimeout(placesTimer);
+    placesTimer = null;
   }
 
   function abortPendingFetch() {
@@ -1274,6 +1460,7 @@
 
     var followBtn = $("btn-follow");
     if (followBtn) {
+      followBtn.hidden = false;
       followBtn.setAttribute("aria-pressed", String(state.followSelected));
       followBtn.textContent = state.followSelected ? "Following" : "Follow";
     }
@@ -1284,8 +1471,78 @@
   function selectVehicle(v) {
     state.selectedId = v ? v.id : null;
     if (!v) state.followSelected = false;
+    if (v) {
+      state.selectedPlaceId = null;
+      if (map) map.setSelectedPlaceId(null);
+    }
     if (map) map.setSelectedId(state.selectedId);
     renderVehicleCard(v || null);
+  }
+
+  function selectPlace(place) {
+    if (!place) {
+      state.selectedPlaceId = null;
+      if (map) map.setSelectedPlaceId(null);
+      var card = $("vehicle-card");
+      if (card && card.getAttribute("data-mode") === "places") {
+        card.hidden = true;
+        card.removeAttribute("data-mode");
+      }
+      return;
+    }
+    state.selectedId = null;
+    state.followSelected = false;
+    state.selectedPlaceId = place.id;
+    if (map) {
+      map.setSelectedId(null);
+      map.setSelectedPlaceId(place.id);
+    }
+    renderPlaceCard(place);
+  }
+
+  function renderPlaceCard(place) {
+    var card = $("vehicle-card");
+    if (!card || !place) return;
+    card.setAttribute("data-mode", "places");
+    var Places = window.TransportPlaces;
+    var kindLabel = Places && Places.KIND_LABELS[place.kind]
+      ? Places.KIND_LABELS[place.kind]
+      : (place.kind || "Place");
+
+    var badge = $("card-mode-badge");
+    badge.textContent = kindLabel;
+    badge.className = "card-mode-badge card-mode-badge--places";
+
+    $("card-title").textContent = place.name || "Place";
+    var sub = $("card-subtitle");
+    sub.textContent = place.cuisine ? place.cuisine : kindLabel;
+    sub.hidden = false;
+
+    var notice = $("card-notice");
+    notice.textContent = "OpenStreetMap tags — may be wrong or out of date. Not a guidebook.";
+    notice.hidden = false;
+
+    var dl = $("card-fields");
+    while (dl.firstChild) dl.removeChild(dl.firstChild);
+    addField(dl, "Type", kindLabel);
+    addField(dl, "Cuisine", place.cuisine);
+    addField(dl, "Phone", place.phone);
+    addField(dl, "Website", place.website, { wide: true });
+
+    $("card-coords").textContent =
+      (Math.round(place.lat * 10000) / 10000) + ", " + (Math.round(place.lon * 10000) / 10000);
+    $("card-updated").textContent = "OSM";
+    $("card-source").textContent = "OpenStreetMap";
+    var credit = $("card-credit");
+    if (credit) {
+      credit.replaceChildren();
+      credit.appendChild(creditLink("https://www.openstreetmap.org/copyright", "© OpenStreetMap contributors"));
+    }
+
+    var followBtn = $("btn-follow");
+    if (followBtn) followBtn.hidden = true;
+
+    card.hidden = false;
   }
 
   // ----------------------------------------------------------------- search
@@ -1375,17 +1632,21 @@
 
     var results = window.TransportSearch.searchAll(q, state.vehicles, window.TransportSearch.UK_PLACES, 10);
     var activeModes = window.TransportSearch.activeModesList(state.modes);
+    var hasLocalPlace = results.some(function (r) { return r.kind === "place"; });
 
-    if (activeModes.length === 0) {
-      // Offer a quick action to turn on all modes if user wants to search vehicles.
+    if (!state.offline && q.length >= 2) {
       results.push({
-        kind: "enable_all",
-        id: "action-enable-all",
-        label: "Turn on Plane, Bus & Train to search vehicles",
-        meta: "Modes start off until you choose them",
+        kind: "lookup_place",
+        id: "action-lookup-place",
+        label: hasLocalPlace
+          ? "Lookup place worldwide for \"" + q + "\""
+          : "Lookup place \"" + q + "\"",
+        meta: "OpenStreetMap Nominatim · flies the map to the town",
         query: q
       });
-    } else if (!state.offline) {
+    }
+
+    if (activeModes.length > 0 && !state.offline) {
       var hasVehicleMatch = results.some(function (r) { return r.kind === "vehicle"; });
       if (!hasVehicleMatch) {
         results.push({
@@ -1400,7 +1661,7 @@
       }
     }
 
-    if (!state.offline && q.length >= 2) {
+    if (!state.offline && q.length >= 2 && state.modes.train) {
       results.push({
         kind: "lookup_stations",
         id: "action-lookup-stations",
@@ -1408,6 +1669,8 @@
         meta: "Names this place to railinfo.uk · opens live departures and arrivals",
         query: q
       });
+    }
+    if (!state.offline && q.length >= 2 && state.modes.bus) {
       results.push({
         kind: "lookup_bus_stops",
         id: "action-lookup-bus-stops",
@@ -1417,10 +1680,20 @@
       });
     }
 
+    if (activeModes.length === 0) {
+      results.push({
+        kind: "enable_all",
+        id: "action-enable-all",
+        label: "Also search vehicles (Plane, Bus & Train)",
+        meta: "Optional — map and town search work without this",
+        query: q
+      });
+    }
+
     if (!results.length) {
       var empty = document.createElement("div");
       empty.className = "search-empty";
-      empty.textContent = "No matching vehicles or UK places in view.";
+      empty.textContent = "No matching towns in the offline list. Try Lookup place.";
       box.appendChild(empty);
     } else {
       results.forEach(function (item, idx) {
@@ -1470,9 +1743,12 @@
       tag.textContent = "Bus stop";
       tag.classList.add("search-item-tag--bus_stop");
     } else if (item.kind === "enable_all") {
-      tag.textContent = "Enable";
+      tag.textContent = "Optional";
     } else if (item.kind === "search_uk") {
       tag.textContent = "UK Search";
+    } else if (item.kind === "lookup_place") {
+      tag.textContent = "World";
+      tag.classList.add("search-item-tag--place");
     } else if (item.kind === "lookup_stations") {
       tag.textContent = "Stations";
       tag.classList.add("search-item-tag--station");
@@ -1497,6 +1773,11 @@
   function activateSearchItem(item) {
     if (!item) return;
     var input = $("search-input");
+
+    if (item.kind === "lookup_place") {
+      lookupPlaceWorldwide(item.query || (input && input.value) || "");
+      return;
+    }
 
     if (item.kind === "lookup_stations") {
       lookupStations(item.query || (input && input.value) || "");
@@ -1680,10 +1961,76 @@
       });
       if (input) input.value = item.label;
       closeSearchDropdown();
-      if (window.TransportSearch.activeModesList(state.modes).length === 0) {
-        toast("Moved to " + item.label + " — pick Plane, Bus, Train, or All");
-      }
+      toast("Moved to " + item.label);
     }
+  }
+
+  function lookupPlaceWorldwide(rawQuery) {
+    var q = String(rawQuery || "").trim();
+    if (q.length < 2) {
+      toast("Type at least 2 characters");
+      return;
+    }
+    if (state.offline) {
+      toast("Offline — place lookup needs a connection");
+      return;
+    }
+    var url;
+    var headers = {};
+    if (IS_REMOTE) {
+      if (!WORKER_URL || !state.passphrase) {
+        toast("Unlock the map first");
+        return;
+      }
+      url = WORKER_URL + "/api/geocode?q=" + encodeURIComponent(q);
+      headers["X-Access-Key"] = state.passphrase;
+    } else {
+      url = "./api/geocode?q=" + encodeURIComponent(q);
+    }
+    toast("Looking up \"" + q + "\"…");
+    window.fetch(url, {
+      method: "GET",
+      cache: "no-store",
+      credentials: IS_REMOTE ? "omit" : "same-origin",
+      referrerPolicy: "no-referrer",
+      headers: headers
+    }).then(function (resp) {
+      if (!resp.ok) {
+        return resp.json().catch(function () { return {}; }).then(function (body) {
+          throw new Error((body && body.error) || ("HTTP " + resp.status));
+        });
+      }
+      return resp.json();
+    }).then(function (payload) {
+      var rows = payload && Array.isArray(payload.results) ? payload.results : [];
+      if (!rows.length) {
+        toast("No place found for \"" + q + "\"");
+        return;
+      }
+      var hit = rows[0];
+      if (!hit || typeof hit.lat !== "number" || typeof hit.lon !== "number") {
+        toast("No place found for \"" + q + "\"");
+        return;
+      }
+      var zoom = typeof hit.zoom === "number" ? hit.zoom : 11;
+      map.flyTo(hit.lat, hit.lon, zoom);
+      saveRecent({
+        id: hit.id || ("geo-" + hit.lat + "," + hit.lon),
+        kind: "place",
+        label: hit.label || q,
+        meta: (hit.kind || "Place") + " · OpenStreetMap",
+        query: hit.label || q,
+        lat: hit.lat,
+        lon: hit.lon,
+        zoom: zoom
+      });
+      var input = $("search-input");
+      if (input) input.value = hit.label || q;
+      closeSearchDropdown();
+      toast("Moved to " + (hit.label || q));
+    }).catch(function (err) {
+      toast(err && err.message ? err.message : "Place lookup failed");
+    });
   }
 
   function updateSearchHighlight(delta) {
@@ -2231,14 +2578,21 @@
     stopPolling();
     abortPendingFetch();
     abortPathsFetch();
+    abortPlacesFetch();
     if (map) {
       map.setTilesEnabled(false);
       map.setVehicles([]);
       map.setPaths([]);
+      map.setPlaces([]);
+      map.setSelectedPlaceId(null);
     }
     state.pathFeatures = [];
     state.pathError = null;
+    state.placeFeatures = [];
+    state.placeError = null;
+    state.selectedPlaceId = null;
     selectVehicle(null);
+    selectPlace(null);
     closeSheets();
 
     var shell = document.querySelector(".app-shell");
@@ -2449,6 +2803,7 @@
           scheduleVehicleFetch(false);
         }
         if (!state.locked && state.paths) schedulePathsFetch(false);
+        if (!state.locked && state.places) schedulePlacesFetch(false);
       },
       onViewRemember: function (view) {
         if (window.Store.setMapView) window.Store.setMapView(view);
@@ -2459,7 +2814,12 @@
         if (state.selectedId) renderVehicleCard(findSelectedVehicle());
       },
       onSelectVehicle: function (v) {
+        if (v) selectPlace(null);
         selectVehicle(v);
+      },
+      onSelectPlace: function (place) {
+        if (place) selectVehicle(null);
+        selectPlace(place);
       },
       onTileStatus: function (info) {
         state.tileFailedCount = info.failed;
@@ -2474,13 +2834,17 @@
       obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
-    // Mode toggle chips (Paths is independent of All / vehicle modes)
+    // Mode toggle chips (Paths / Places independent of All / vehicle modes)
     document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (state.locked) return;
         var mode = btn.getAttribute("data-mode");
         if (mode === "paths") {
           setPathsEnabled(!state.paths);
+          return;
+        }
+        if (mode === "places") {
+          setPlacesEnabled(!state.places);
           return;
         }
         setModes(window.TransportSearch.toggleMode(state.modes, mode));
@@ -2495,6 +2859,7 @@
         fetchVehicles(true);
       }
       if (state.paths) schedulePathsFetch(true);
+      if (state.places) schedulePlacesFetch(true);
       toast("Refreshed");
     });
 
@@ -2703,6 +3068,7 @@
       stopPolling();
       abortPendingFetch();
       abortPathsFetch();
+      abortPlacesFetch();
       renderStatus();
     });
 
@@ -2715,6 +3081,7 @@
         fetchVehicles(false);
       }
       if (!state.locked && state.paths) schedulePathsFetch(true);
+      if (!state.locked && state.places) schedulePlacesFetch(true);
       renderStatus();
     });
 

@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.3.8">
+  <meta name="version" content="0.3.9">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -161,7 +161,7 @@
         <div class="hud-popover layers-popover" id="layers-card" hidden>
           <p class="hud-popover-title">Map layers</p>
           <p class="hud-popover-hint">
-            Turn on Plane, Bus, Train, Paths, or All. Paths stays separate from All.
+            Map works with nothing on. Turn on Plane, Bus, Train, Paths, Places, or All. Paths and Places stay separate from All.
           </p>
           <div class="controls-row">
             <div class="mode-group" role="group" aria-label="Transport modes">
@@ -184,6 +184,15 @@
               >
                 <span class="mode-dot mode-dot--paths" aria-hidden="true"></span>Paths
               </button>
+              <button
+                type="button"
+                class="mode-chip mode-chip--places"
+                data-mode="places"
+                aria-pressed="false"
+                title="Restaurants, cafes, pubs, museums, and parks from OpenStreetMap"
+              >
+                <span class="mode-dot mode-dot--places" aria-hidden="true"></span>Places
+              </button>
             </div>
             <div class="live-controls" id="live-controls" hidden>
               <button type="button" class="mini-btn" id="btn-refresh" title="Refresh now">Refresh</button>
@@ -195,9 +204,10 @@
     </div>
 
     <div class="status-pill" id="status-pill" role="status" aria-live="polite">
-      Select Plane, Bus, Train, Paths, or All. Paths stays separate from All.
+      Map only · search towns — or turn on Plane, Bus, Train, Paths, Places
     </div>
     <div class="paths-legend" id="paths-legend" hidden aria-label="Paths legend"></div>
+    <div class="places-legend" id="places-legend" hidden aria-label="Places legend"></div>
   </header>
 
   <!-- Zoom and UK overview controls -->
@@ -256,7 +266,7 @@
   <footer class="map-footer" aria-label="App licence and map attribution">
     <p class="footer-pill site-credits">
       <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.3.8</span>
+      · <span id="app-version">v0.3.9</span>
       · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
       <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
         <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -348,7 +358,7 @@
       <strong>Active live feeds:</strong> <span id="sources-feed-name">None switched on yet</span>
     </p>
     <p class="sheet-hint" id="sources-privacy-note">
-      Nothing is looked up until you tap a button. No account, no adverts, no tracking. The app does not use where you are standing.
+      Map-only works with every layer off — search towns on the map. Live feeds, Paths, and Places are looked up only after you tap that button. Lookup place sends the typed name (not GPS). No account, no adverts, no tracking. The app does not use where you are standing.
     </p>
     <p class="sheet-hint" id="sources-network-note">
       The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
@@ -411,6 +421,24 @@
         <p class="source-desc">Footpaths, bridleways, cycleways, and signed cycle routes for the area on screen (worldwide OpenStreetMap tags; UK rights of way included). Paths is its own button. They can see that area. Check the signs.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Places — OpenStreetMap</strong>
+          <span class="source-licence">Free map</span>
+        </div>
+        <p class="source-desc">Restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Places is its own button and starts off. They can see that area, not GPS. Tags can be wrong — not a guidebook.</p>
+        <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
+      </article>
+
+      <article class="source-card">
+        <div class="source-card-head">
+          <strong>Town search — Nominatim / Photon</strong>
+          <span class="source-licence">Free map</span>
+        </div>
+        <p class="source-desc">Lookup place sends the typed name through the app helper to OpenStreetMap Nominatim (Photon if needed). No GPS. Use it when the offline UK list does not have the town.</p>
+        <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
+      </article>
     </div>
   </div>
 
@@ -455,7 +483,7 @@
           fly, drive, cycle, walk a route, or make any decision that depends on live transport being correct.
         </p>
         <p class="gate-disclaimer-body">
-          Positions, boards, paths, and timings come from third-party sources. They can be late, incomplete,
+          Positions, boards, paths, places, and timings come from third-party sources. They can be late, incomplete,
           misplaced, or simply wrong. Nothing here should be treated as fact. Always check official boards,
           signs, and services. You use the app entirely at your own risk.
         </p>
@@ -486,6 +514,7 @@
 <script src="static/js/feeds.js"></script>
 <script src="static/js/boards.js"></script>
 <script src="static/js/paths.js"></script>
+<script src="static/js/places.js"></script>
 <script src="static/js/search.js"></script>
 <script src="static/js/map.js"></script>
 <script src="static/js/app.js"></script>

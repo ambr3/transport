@@ -43,6 +43,25 @@ const MAX_PATHS_BYTES = 4 * 1024 * 1024;
 const MAX_PATH_FEATURES = 800;
 const MAX_PATH_COORDS = 400;
 const MAX_PATHS_BBOX_AREA = 0.18;
+const MAX_PLACES_BYTES = 3 * 1024 * 1024;
+const MAX_PLACE_FEATURES = 250;
+const MAX_PLACES_BBOX_AREA = 0.12;
+const MAX_GEOCODE_BYTES = 512 * 1024;
+const MAX_GEOCODE_RESULTS = 8;
+const NOMINATIM_URL = "https://nominatim.openstreetmap.org/search";
+const PHOTON_URL = "https://photon.komoot.io/api/";
+const PLACE_KIND_SET = new Set([
+  "restaurant",
+  "cafe",
+  "fast_food",
+  "pub",
+  "bar",
+  "museum",
+  "attraction",
+  "gallery",
+  "viewpoint",
+  "park",
+]);
 const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
 const CRS_RE = /^[A-Za-z]{3}$/;
 const ATCO_RE = /^[A-Za-z0-9:_-]{1,64}$/;
@@ -289,6 +308,152 @@ way(r.routes)(${bbox});
 out geom;
 .routes out tags;
 `.trim();
+}
+
+function buildOverpassPlacesQuery(south, west, north, east) {
+  const bbox = overpassBbox(south, west, north, east);
+  return `
+[out:json][timeout:25];
+(
+  node["amenity"~"^(restaurant|cafe|fast_food|pub|bar)$"]["name"](${bbox});
+  node["tourism"~"^(museum|attraction|gallery|viewpoint)$"]["name"](${bbox});
+  node["leisure"="park"]["name"](${bbox});
+  way["amenity"~"^(restaurant|cafe|fast_food|pub|bar)$"]["name"](${bbox});
+  way["tourism"~"^(museum|attraction|gallery|viewpoint)$"]["name"](${bbox});
+  way["leisure"="park"]["name"](${bbox});
+);
+out center tags;
+`.trim();
+}
+
+function placeKindFromTags(tags) {
+  const amenity = String(tags.amenity || "").trim().toLowerCase();
+  if (PLACE_KIND_SET.has(amenity)) return amenity;
+  const tourism = String(tags.tourism || "").trim().toLowerCase();
+  if (PLACE_KIND_SET.has(tourism)) return tourism;
+  const leisure = String(tags.leisure || "").trim().toLowerCase();
+  if (leisure === "park") return "park";
+  return null;
+}
+
+function placeLatLon(el) {
+  if (typeof el.lat === "number" && typeof el.lon === "number") {
+    return { lat: el.lat, lon: el.lon };
+  }
+  if (el.center && typeof el.center.lat === "number" && typeof el.center.lon === "number") {
+    return { lat: el.center.lat, lon: el.center.lon };
+  }
+  return null;
+}
+
+export function normalizeOverpassPlaces(payload) {
+  const data = payload && typeof payload === "object" ? payload : {};
+  const elements = Array.isArray(data.elements) ? data.elements : [];
+  const out = [];
+  const seen = new Set();
+  for (const el of elements) {
+    if (!el || typeof el !== "object") continue;
+    const tags = el.tags && typeof el.tags === "object" ? el.tags : {};
+    const kind = placeKindFromTags(tags);
+    if (!kind) continue;
+    const name = String(tags.name || "").trim();
+    if (!name) continue;
+    const ll = placeLatLon(el);
+    if (!ll) continue;
+    if (ll.lat < -90 || ll.lat > 90 || ll.lon < -180 || ll.lon > 180) continue;
+    const etype = String(el.type || "node");
+    const fid = `${etype}-${el.id}`;
+    if (seen.has(fid)) continue;
+    seen.add(fid);
+    const cuisine = String(tags.cuisine || "").trim().replace(/;/g, ", ") || null;
+    const phone = String(tags.phone || tags["contact:phone"] || "").trim() || null;
+    const website = String(tags.website || tags["contact:website"] || "").trim() || null;
+    out.push({
+      id: fid,
+      kind,
+      name: name.slice(0, 120),
+      lat: ll.lat,
+      lon: ll.lon,
+      cuisine: cuisine ? cuisine.slice(0, 80) : null,
+      phone: phone ? phone.slice(0, 60) : null,
+      website: website ? website.slice(0, 200) : null,
+    });
+    if (out.length >= MAX_PLACE_FEATURES) break;
+  }
+  return out.slice(0, MAX_PLACE_FEATURES);
+}
+
+function geocodeZoomForType(kind, osmType) {
+  const k = String(kind || "").toLowerCase();
+  if (["country", "state", "region"].includes(k)) return 6;
+  if (["county", "province"].includes(k)) return 8;
+  if (["city", "town", "municipality", "borough"].includes(k)) return 11;
+  if (["village", "suburb", "neighbourhood", "quarter", "hamlet"].includes(k)) return 13;
+  if (osmType === "way" || osmType === "relation") return 12;
+  return 12;
+}
+
+export function normalizeNominatimResults(payload) {
+  const rows = Array.isArray(payload) ? payload : [];
+  const out = [];
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    if (!row || typeof row !== "object") continue;
+    const lat = Number(row.lat);
+    const lon = Number(row.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    const label = String(row.display_name || "").trim();
+    if (!label) continue;
+    const osmType = String(row.osm_type || "").trim().toLowerCase() || null;
+    const kind = String(row.type || row.class || "place").trim() || "place";
+    out.push({
+      id: `nom-${osmType || "x"}-${row.osm_id != null ? row.osm_id : i}`,
+      label: label.slice(0, 160),
+      lat,
+      lon,
+      zoom: geocodeZoomForType(kind, osmType),
+      kind: kind.slice(0, 40),
+    });
+    if (out.length >= MAX_GEOCODE_RESULTS) break;
+  }
+  return out;
+}
+
+export function normalizePhotonResults(payload) {
+  const data = payload && typeof payload === "object" ? payload : {};
+  const features = Array.isArray(data.features) ? data.features : [];
+  const out = [];
+  for (let i = 0; i < features.length; i++) {
+    const feat = features[i];
+    if (!feat || typeof feat !== "object") continue;
+    const geom = feat.geometry && typeof feat.geometry === "object" ? feat.geometry : {};
+    const coords = Array.isArray(geom.coordinates) ? geom.coordinates : [];
+    if (coords.length < 2) continue;
+    const lon = Number(coords[0]);
+    const lat = Number(coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+    if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
+    const props = feat.properties && typeof feat.properties === "object" ? feat.properties : {};
+    const name = String(props.name || "").trim();
+    const city = String(props.city || props.town || props.village || "").trim();
+    const state = String(props.state || "").trim();
+    const country = String(props.country || "").trim();
+    const parts = [name, city, state, country].filter(Boolean);
+    if (!parts.length) continue;
+    const osmType = String(props.osm_type || "").trim().toLowerCase() || null;
+    const kind = String(props.type || props.osm_value || "place").trim() || "place";
+    out.push({
+      id: `pho-${osmType || "x"}-${props.osm_id != null ? props.osm_id : i}`,
+      label: parts.join(", ").slice(0, 160),
+      lat,
+      lon,
+      zoom: geocodeZoomForType(kind, osmType),
+      kind: kind.slice(0, 40),
+    });
+    if (out.length >= MAX_GEOCODE_RESULTS) break;
+  }
+  return out;
 }
 
 function parsePlaneCircle(url) {
@@ -772,6 +937,8 @@ export function createWorkerHandler(deps = {}) {
     const lookupPath =
       url.pathname === "/api/stations" ||
       url.pathname === "/api/paths" ||
+      url.pathname === "/api/places" ||
+      url.pathname === "/api/geocode" ||
       url.pathname === "/api/buses" ||
       url.pathname === "/api/bus-stops" ||
       /^\/api\/bus-stop\/[^/]+\/times$/.test(url.pathname) ||
@@ -1109,6 +1276,198 @@ export function createWorkerHandler(deps = {}) {
         );
       } catch (err) {
         const msg = err && err.message ? err.message : "Paths lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    if (url.pathname === "/api/places") {
+      const south = Number(url.searchParams.get("south"));
+      const west = Number(url.searchParams.get("west"));
+      const north = Number(url.searchParams.get("north"));
+      const east = Number(url.searchParams.get("east"));
+      if (
+        ![south, west, north, east].every((n) => Number.isFinite(n)) ||
+        !(south < north && west < east) ||
+        south < -90 ||
+        north > 90 ||
+        west < -180 ||
+        east > 180
+      ) {
+        return jsonResponse({ ok: false, error: "Invalid bbox" }, 400, cors);
+      }
+      const area = (north - south) * (east - west);
+      if (area <= 0 || area > MAX_PLACES_BBOX_AREA) {
+        return jsonResponse({ ok: false, error: "Zoom in closer to load places" }, 400, cors);
+      }
+      try {
+        let parsed = null;
+        let lastStatus = 0;
+        let lastFail = "Overpass unavailable";
+        const formBody = `data=${encodeURIComponent(buildOverpassPlacesQuery(south, west, north, east))}`;
+        for (const base of OVERPASS_URLS) {
+          try {
+            const upstream = await fetchChecked(
+              fetchImpl,
+              base,
+              {
+                "User-Agent": WORKER_USER_AGENT,
+                Accept: "application/json",
+                "Content-Type": "application/x-www-form-urlencoded",
+              },
+              { method: "POST", body: formBody }
+            );
+            lastStatus = upstream.status;
+            if (!upstream.ok) {
+              lastFail = `Upstream returned HTTP ${lastStatus}`;
+              continue;
+            }
+            const text = await upstream.text();
+            if (text.length > MAX_PLACES_BYTES) {
+              lastFail = "Upstream payload exceeded size limit";
+              continue;
+            }
+            const trimmed = String(text || "").trim();
+            if (!trimmed.startsWith("{")) {
+              lastFail = "Places are busy. Try again in a moment.";
+              continue;
+            }
+            try {
+              parsed = JSON.parse(trimmed);
+            } catch {
+              lastFail = "Places are busy. Try again in a moment.";
+              continue;
+            }
+            if (!parsed || typeof parsed !== "object" || !Array.isArray(parsed.elements)) {
+              lastFail = "Places are busy. Try again in a moment.";
+              parsed = null;
+              continue;
+            }
+            break;
+          } catch {
+            lastFail = "Overpass unavailable";
+            continue;
+          }
+        }
+        if (parsed == null) {
+          return jsonResponse(
+            {
+              ok: false,
+              error:
+                lastStatus && lastFail === "Overpass unavailable"
+                  ? `Upstream returned HTTP ${lastStatus}`
+                  : lastFail,
+            },
+            502,
+            cors
+          );
+        }
+        const features = normalizeOverpassPlaces(parsed);
+        return jsonResponse(
+          {
+            features,
+            source: "OpenStreetMap via Overpass",
+            licence: "ODbL 1.0",
+            count: features.length,
+          },
+          200,
+          cors
+        );
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Places lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
+    if (url.pathname === "/api/geocode") {
+      const q = (url.searchParams.get("q") || "").trim().replace(/\s+/g, " ");
+      if (q.length < 2) return jsonResponse({ ok: false, error: "Type at least 2 characters" }, 400, cors);
+      if (q.length > 80) return jsonResponse({ ok: false, error: "Query too long" }, 400, cors);
+      try {
+        let results = [];
+        let source = "Nominatim";
+        let lastFail = null;
+        let anyOk = false;
+        const nomUrl =
+          NOMINATIM_URL +
+          "?" +
+          new URLSearchParams({
+            q,
+            format: "json",
+            limit: String(MAX_GEOCODE_RESULTS),
+            addressdetails: "0",
+          }).toString();
+        try {
+          const upstream = await fetchChecked(
+            fetchImpl,
+            nomUrl,
+            { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" },
+            { method: "GET" }
+          );
+          if (upstream.ok) {
+            const text = await upstream.text();
+            if (text.length <= MAX_GEOCODE_BYTES) {
+              const trimmed = String(text || "").trim();
+              if (trimmed.startsWith("[")) {
+                results = normalizeNominatimResults(JSON.parse(trimmed));
+                anyOk = true;
+              } else {
+                lastFail = "Unexpected geocode payload";
+              }
+            } else {
+              lastFail = "Upstream payload exceeded size limit";
+            }
+          } else {
+            lastFail = `Upstream returned HTTP ${upstream.status}`;
+          }
+        } catch {
+          lastFail = "Nominatim unavailable";
+        }
+        if (!results.length) {
+          const phoUrl =
+            PHOTON_URL + "?" + new URLSearchParams({ q, limit: String(MAX_GEOCODE_RESULTS) }).toString();
+          try {
+            const upstream = await fetchChecked(
+              fetchImpl,
+              phoUrl,
+              { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" },
+              { method: "GET" }
+            );
+            if (!upstream.ok) {
+              lastFail = `Upstream returned HTTP ${upstream.status}`;
+            } else {
+              const text = await upstream.text();
+              if (text.length > MAX_GEOCODE_BYTES) {
+                lastFail = "Upstream payload exceeded size limit";
+              } else {
+                const trimmed = String(text || "").trim();
+                if (trimmed.startsWith("{")) {
+                  results = normalizePhotonResults(JSON.parse(trimmed));
+                  source = "Photon";
+                  anyOk = true;
+                } else {
+                  lastFail = "Unexpected geocode payload";
+                }
+              }
+            }
+          } catch {
+            lastFail = "Place lookup failed";
+          }
+        }
+        if (!anyOk && !results.length) {
+          return jsonResponse({ ok: false, error: lastFail || "Place lookup failed" }, 502, cors);
+        }
+        return jsonResponse(
+          {
+            results,
+            source,
+            licence: "ODbL 1.0",
+            count: results.length,
+          },
+          200,
+          cors
+        );
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Place lookup failed";
         return jsonResponse({ ok: false, error: msg }, 502, cors);
       }
     }

@@ -36,7 +36,9 @@ if __package__ in (None, ""):
         parse_modes,
     )
     from proxy.boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from proxy.geocode import fetch_geocode
     from proxy.paths import fetch_paths
+    from proxy.places import fetch_places
     from proxy.tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
     from proxy.upstream import validate_upstream_url
 else:
@@ -52,7 +54,9 @@ else:
         parse_modes,
     )
     from .boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from .geocode import fetch_geocode
     from .paths import fetch_paths
+    from .places import fetch_places
     from .tiles import DEFAULT_UPSTREAM, TileCacheProxy, TileValidationError
     from .upstream import validate_upstream_url
 
@@ -314,6 +318,8 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             "/api/stations",
             "/api/bus-stops",
             "/api/paths",
+            "/api/places",
+            "/api/geocode",
         )
         rate_key = path
         if board_match:
@@ -348,6 +354,12 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/paths":
             self._handle_paths(parsed.query, head_only=head_only)
+            return
+        if path == "/api/places":
+            self._handle_places(parsed.query, head_only=head_only)
+            return
+        if path == "/api/geocode":
+            self._handle_geocode(parsed.query, head_only=head_only)
             return
         if path.startswith("/tiles/"):
             self._handle_tile(path, head_only=head_only)
@@ -562,6 +574,43 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.BAD_GATEWAY,
                 {"error": str(exc) or "Paths lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+
+    def _handle_places(self, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        try:
+            south = float(params.get("south", [""])[0])
+            west = float(params.get("west", [""])[0])
+            north = float(params.get("north", [""])[0])
+            east = float(params.get("east", [""])[0])
+            payload = fetch_places(south, west, north, east)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Places lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload, head_only=head_only)
+
+    def _handle_geocode(self, query: str, *, head_only: bool) -> None:
+        params = urllib.parse.parse_qs(query, keep_blank_values=False)
+        q = params.get("q", [""])[0]
+        try:
+            payload = fetch_geocode(q)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Place lookup failed"},
                 head_only=head_only,
             )
             return

@@ -147,7 +147,7 @@
 
   /**
    * Unified search over loaded vehicles and the local UK places gazetteer.
-   * Returns up to maxResults items sorted by relevance (vehicles first on ties).
+   * Towns / places rank ahead of vehicles so map-only search feels place-first.
    */
   function stationLookupQuery(rawQuery) {
     var q = String(rawQuery || "").trim();
@@ -179,7 +179,7 @@
       var score = Math.max(labelScore * 1.25, titleScore * 1.1, fullScore);
       if (score > 0) {
         scored.push({
-          score: score + 5,
+          score: score,
           kind: "vehicle",
           mode: v.type,
           id: v.id,
@@ -202,7 +202,7 @@
       var pScore = Math.max(codeScore * 1.1, nameScore, regionScore);
       if (pScore > 0) {
         scored.push({
-          score: pScore,
+          score: pScore + 20,
           kind: "place",
           id: p.id,
           label: p.name,
@@ -217,6 +217,10 @@
 
     scored.sort(function (a, b) {
       if (b.score !== a.score) return b.score - a.score;
+      if (a.kind !== b.kind) {
+        if (a.kind === "place") return -1;
+        if (b.kind === "place") return 1;
+      }
       return a.label.localeCompare(b.label);
     });
 

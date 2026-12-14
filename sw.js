@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.3.8";
+const VERSION = "0.3.9";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -29,6 +29,7 @@ const PRECACHE = [
   "./static/js/feeds.js",
   "./static/js/boards.js",
   "./static/js/paths.js",
+  "./static/js/places.js",
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
@@ -88,6 +89,7 @@ const REQUIRED = [
   "./static/js/feeds.js",
   "./static/js/boards.js",
   "./static/js/paths.js",
+  "./static/js/places.js",
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",

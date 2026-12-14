@@ -1,10 +1,10 @@
 # Seclusa Transport
 
-A map of planes (worldwide), UK buses and trains, plus paths and cycle routes from OpenStreetMap.
+A map of planes (worldwide), UK buses and trains, plus paths, cycle routes, and places from OpenStreetMap.
 
 https://ambr3.github.io/transport/
 
-Type a place name. The app does not use where you are standing. Turn a button on only when you want that thing. It asks you first before it looks up a named station or bus stop.
+Map-only works with every layer off — type a town name to move the map. Turn a button on only when you want that thing. The app does not use where you are standing. It asks you first before it looks up a named station or bus stop.
 
 ## Friends and family for now
 
@@ -14,7 +14,7 @@ If you are really interested, [contact me](https://ambr3.github.io/site/) for th
 
 ## Privacy
 
-Live planes, buses, trains, and paths are looked up only after you turn that button on. The map pictures themselves load once the page is open (and, on the public site, once the shared password is accepted).
+Live planes, buses, trains, paths, and places are looked up only after you turn that button on. Lookup place sends the typed town name (not GPS). The map pictures themselves load once the page is open (and, on the public site, once the shared password is accepted).
 
 No account. No adverts. No tracking.
 
@@ -22,15 +22,16 @@ The map and the live dots come from other free websites. When a button is on, th
 
 ## Where it comes from
 
-- **Map and paths** — OpenStreetMap. They can see which part of the map you are looking at.
+- **Map, paths, places, and town search** — OpenStreetMap (tiles, Overpass, Nominatim / Photon). They can see which part of the map you are looking at, or the typed place name for Lookup place — not GPS.
 - **Planes** — adsb.lol. Up to 250 nautical miles around the map centre, anywhere the feeders cover. Not for flying.
 - **Buses and bus stops** — bustimes.org, using UK government bus data, through the app helper. The helper asks for the area on the map, and the stop if you ask for times. UK only.
 - **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. Check the real board. UK only.
 - **Paths and cycle routes** — OpenStreetMap footpaths, bridleways, cycleways, and signed networks for the area on screen.
+- **Places** — OpenStreetMap restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Opt-in. Tags can be wrong — not a guidebook.
 
 ## Credits, in the words they ask for
 
-**OpenStreetMap** (map pictures, paths, and cycle routes). Their [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) and [tile policy](https://operations.osmfoundation.org/policies/tiles/) ask for this, with a link to the licence page:
+**OpenStreetMap** (map pictures, paths, places, and town search). Their [attribution guidelines](https://osmfoundation.org/wiki/Licence/Attribution_Guidelines) and [tile policy](https://operations.osmfoundation.org/policies/tiles/) ask for this, with a link to the licence page:
 
 © OpenStreetMap contributors  
 https://www.openstreetmap.org/copyright

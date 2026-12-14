@@ -841,6 +841,85 @@ class PathsNormalizerTests(unittest.TestCase):
         self.assertIn("cycle_route", kinds)
 
 
+class PlacesNormalizerTests(unittest.TestCase):
+    def test_overpass_places_and_bbox_gate(self) -> None:
+        from proxy.places import normalize_overpass_places, validate_places_bbox
+
+        with self.assertRaises(ValueError):
+            validate_places_bbox(50.0, 0.0, 51.5, 1.5)
+        south, west, north, east = validate_places_bbox(50.95, 0.08, 51.00, 0.12)
+        self.assertAlmostEqual(south, 50.95)
+        features = normalize_overpass_places(
+            {
+                "elements": [
+                    {
+                        "type": "node",
+                        "id": 1,
+                        "lat": 50.97,
+                        "lon": 0.09,
+                        "tags": {"amenity": "pub", "name": "Red Lion", "phone": "+44"},
+                    },
+                    {
+                        "type": "way",
+                        "id": 2,
+                        "center": {"lat": 50.971, "lon": 0.091},
+                        "tags": {"tourism": "museum", "name": "Local Museum"},
+                    },
+                    {
+                        "type": "node",
+                        "id": 3,
+                        "lat": 50.972,
+                        "lon": 0.092,
+                        "tags": {"amenity": "restaurant"},
+                    },
+                ]
+            }
+        )
+        kinds = {f["kind"] for f in features}
+        self.assertIn("pub", kinds)
+        self.assertIn("museum", kinds)
+        self.assertEqual(len(features), 2)
+        self.assertEqual(next(f for f in features if f["kind"] == "pub")["phone"], "+44")
+
+
+class GeocodeNormalizerTests(unittest.TestCase):
+    def test_nominatim_and_photon_normalizers(self) -> None:
+        from proxy.geocode import normalize_nominatim, normalize_photon
+
+        nom = normalize_nominatim(
+            [
+                {
+                    "display_name": "Uckfield, East Sussex, England",
+                    "lat": "50.9681",
+                    "lon": "0.0963",
+                    "osm_type": "relation",
+                    "osm_id": 1,
+                    "type": "town",
+                }
+            ]
+        )
+        self.assertEqual(nom[0]["zoom"], 11)
+        self.assertIn("Uckfield", nom[0]["label"])
+
+        pho = normalize_photon(
+            {
+                "features": [
+                    {
+                        "geometry": {"type": "Point", "coordinates": [0.0963, 50.9681]},
+                        "properties": {
+                            "name": "Uckfield",
+                            "state": "England",
+                            "country": "United Kingdom",
+                            "type": "city",
+                            "osm_id": 2,
+                        },
+                    }
+                ]
+            }
+        )
+        self.assertTrue(pho[0]["label"].startswith("Uckfield"))
+
+
 class UpstreamRedirectTests(unittest.TestCase):
     def test_redirect_must_stay_on_the_same_host(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

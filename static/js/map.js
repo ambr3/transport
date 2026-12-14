@@ -22,6 +22,7 @@
     var onViewRemember = typeof opts.onViewRemember === "function" ? opts.onViewRemember : function () {};
     var onUserGesture = typeof opts.onUserGesture === "function" ? opts.onUserGesture : function () {};
     var onSelectVehicle = typeof opts.onSelectVehicle === "function" ? opts.onSelectVehicle : function () {};
+    var onSelectPlace = typeof opts.onSelectPlace === "function" ? opts.onSelectPlace : function () {};
     var onTileStatus = typeof opts.onTileStatus === "function" ? opts.onTileStatus : function () {};
     var tileUrlTemplate =
       typeof opts.tileUrlTemplate === "string" && opts.tileUrlTemplate
@@ -46,8 +47,11 @@
 
     var vehicles = [];
     var pathFeatures = [];
+    var placeFeatures = [];
     var selectedId = null;
+    var selectedPlaceId = null;
     var hoveredId = null;
+    var hoveredPlaceId = null;
     var hoveredCluster = null;
     var trails = new Map();
     var TRAIL_PLANE = 8;
@@ -582,10 +586,71 @@
       }
     }
 
+    function placeColour(kind) {
+      var Places = root.TransportPlaces;
+      if (Places && Places.KIND_COLOURS && Places.KIND_COLOURS[kind]) return Places.KIND_COLOURS[kind];
+      return "#ea580c";
+    }
+
+    function drawPlacePin(place, isSelected, isHovered) {
+      var pos = Geo.latLonToScreen(place.lat, place.lon, view, width, height);
+      if (pos.x < -24 || pos.x > width + 24 || pos.y < -24 || pos.y > height + 24) return;
+      var r = isSelected || isHovered ? 7 : 5.5;
+      vehCtx.beginPath();
+      vehCtx.arc(pos.x, pos.y, r + 1.5, 0, Math.PI * 2);
+      vehCtx.fillStyle = "rgba(15, 23, 42, 0.35)";
+      vehCtx.fill();
+      vehCtx.beginPath();
+      vehCtx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
+      vehCtx.fillStyle = placeColour(place.kind);
+      vehCtx.fill();
+      vehCtx.lineWidth = isSelected ? 2.2 : 1.2;
+      vehCtx.strokeStyle = "#ffffff";
+      vehCtx.stroke();
+      if (isSelected || isHovered) {
+        drawTag(vehCtx, pos.x, pos.y, place.name);
+      }
+    }
+
+    function drawPlaces() {
+      if (!placeFeatures.length) return;
+      var selected = null;
+      for (var i = 0; i < placeFeatures.length; i++) {
+        var p = placeFeatures[i];
+        if (!p) continue;
+        if (p.id === selectedPlaceId) {
+          selected = p;
+          continue;
+        }
+        drawPlacePin(p, false, p.id === hoveredPlaceId);
+      }
+      if (selected) drawPlacePin(selected, true, true);
+    }
+
+    function hitPlace(pt) {
+      if (!placeFeatures.length) return null;
+      var best = null;
+      var bestDist = 16;
+      for (var i = 0; i < placeFeatures.length; i++) {
+        var p = placeFeatures[i];
+        if (!p) continue;
+        var scr = Geo.latLonToScreen(p.lat, p.lon, view, width, height);
+        var dx = scr.x - pt.x;
+        var dy = scr.y - pt.y;
+        var dist = Math.sqrt(dx * dx + dy * dy);
+        if (dist <= bestDist) {
+          bestDist = dist;
+          best = p;
+        }
+      }
+      return best;
+    }
+
     function drawVehicles() {
       vehCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vehCtx.clearRect(0, 0, width, height);
       drawPaths();
+      drawPlaces();
       if (!vehicles.length) return;
 
       var items = screenItems();
@@ -649,10 +714,16 @@
       var hit = Geo.hitScreenItem(screenItems(), pt.x, pt.y);
       var nextHover = hit && hit.kind === "vehicle" ? hit.vehicle.id : null;
       var nextCluster = hit && hit.kind === "cluster" ? hit.x + ":" + hit.y : null;
-      if (nextHover !== hoveredId || nextCluster !== hoveredCluster) {
+      var nextPlace = null;
+      if (!nextHover && !nextCluster) {
+        var placeHit = hitPlace(pt);
+        nextPlace = placeHit ? placeHit.id : null;
+      }
+      if (nextHover !== hoveredId || nextCluster !== hoveredCluster || nextPlace !== hoveredPlaceId) {
         hoveredId = nextHover;
         hoveredCluster = nextCluster;
-        stage.classList.toggle("is-hovering", !!(hoveredId || hoveredCluster));
+        hoveredPlaceId = nextPlace;
+        stage.classList.toggle("is-hovering", !!(hoveredId || hoveredCluster || hoveredPlaceId));
         scheduleDraw();
       }
     }
@@ -663,7 +734,17 @@
         flyTo(hit.lat, hit.lon, Math.min(Geo.MAX_ZOOM, view.zoom + 2));
         return;
       }
-      onSelectVehicle(hit && hit.kind === "vehicle" ? hit.vehicle : null);
+      if (hit && hit.kind === "vehicle") {
+        onSelectVehicle(hit.vehicle);
+        return;
+      }
+      var placeHit = hitPlace(pt);
+      if (placeHit) {
+        onSelectPlace(placeHit);
+        return;
+      }
+      onSelectVehicle(null);
+      onSelectPlace(null);
     }
 
     // --------------------------------------------------------- interactions
@@ -863,9 +944,19 @@
       scheduleDraw();
     }
 
+    function setPlaces(nextList) {
+      placeFeatures = Array.isArray(nextList) ? nextList : [];
+      scheduleDraw();
+    }
+
     function setSelectedId(id) {
       selectedId = id || null;
       syncPulse();
+      scheduleDraw();
+    }
+
+    function setSelectedPlaceId(id) {
+      selectedPlaceId = id || null;
       scheduleDraw();
     }
 
@@ -927,7 +1018,9 @@
       getBbox: getBbox,
       setVehicles: setVehicles,
       setPaths: setPaths,
+      setPlaces: setPlaces,
       setSelectedId: setSelectedId,
+      setSelectedPlaceId: setSelectedPlaceId,
       refreshTheme: refreshTheme,
       retryFailedTiles: retryFailedTiles,
       setTilesEnabled: setTilesEnabled

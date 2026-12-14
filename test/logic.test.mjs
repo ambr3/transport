@@ -254,6 +254,7 @@ test("client-side feed parsers normalize adsb.lol, railinfo.uk, and bustimes.org
 
 const { TransportBoards } = load("boards.js");
 const { TransportPaths } = load("paths.js");
+const { TransportPlaces } = load("places.js");
 
 test("board normalizers parse railinfo stations/boards and bustimes stops/times", () => {
   const stations = TransportBoards.normalizeStations([
@@ -373,6 +374,44 @@ test("path normalizer and zoom gate accept PRoW and cycle features", () => {
   );
   assert.equal(
     TransportPaths.canFetch(13, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    true
+  );
+});
+
+test("place normalizer and zoom gate accept named OSM POIs", () => {
+  const features = TransportPlaces.normalizeFeatures({
+    features: [
+      {
+        id: "node-1",
+        kind: "restaurant",
+        name: "The Pantry",
+        lat: 50.97,
+        lon: 0.09,
+        cuisine: "italian",
+        phone: "+44 1",
+        website: "https://example.invalid",
+      },
+      {
+        id: "node-2",
+        kind: "park",
+        name: "Town Park",
+        lat: 50.971,
+        lon: 0.091,
+      },
+      { id: "bad", kind: "shop", name: "Nope", lat: 1, lon: 2 },
+      { id: "noname", kind: "cafe", name: "", lat: 1, lon: 2 },
+    ],
+  });
+  assert.equal(features.length, 2);
+  assert.equal(features[0].kind, "restaurant");
+  assert.equal(features[0].cuisine, "italian");
+  assert.equal(features[1].kind, "park");
+  assert.equal(
+    TransportPlaces.canFetch(11, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
+    false
+  );
+  assert.equal(
+    TransportPlaces.canFetch(12, { south: 50.95, west: 0.08, north: 51.0, east: 0.12 }),
     true
   );
 });
@@ -532,6 +571,10 @@ test("unified search matches active vehicles and local UK places", () => {
 
   const byPlace = TransportSearch.searchAll("LHR", sampleVehicles);
   assert.ok(byPlace.some((r) => r.kind === "place" && r.id === "place-lhr"));
+
+  const london = TransportSearch.searchAll("London", sampleVehicles);
+  assert.ok(london.length > 0);
+  assert.equal(london[0].kind, "place");
 
   assert.equal(TransportSearch.stationLookupQuery("Edinburgh Waverley"), "EDB");
   assert.equal(TransportSearch.stationLookupQuery("London Paddington"), "PAD");
