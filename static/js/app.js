@@ -293,21 +293,20 @@
 
   function renderModeButtons() {
     var allOn = window.TransportSearch.isAllActive(state.modes);
-    document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
+    var anyVehicle = window.TransportSearch.activeModesList(state.modes).length > 0;
+    document.querySelectorAll(".layer-stack-btn[data-layer]").forEach(function (btn) {
+      var layer = btn.getAttribute("data-layer");
+      if (layer === "places") btn.setAttribute("aria-pressed", String(!!state.places));
+      else if (layer === "paths") btn.setAttribute("aria-pressed", String(!!state.paths));
+    });
+    document.querySelectorAll(".layer-stack-btn[data-mode]").forEach(function (btn) {
       var mode = btn.getAttribute("data-mode");
-      var on = mode === "all"
-        ? allOn
-        : mode === "paths"
-          ? !!state.paths
-          : mode === "places"
-            ? !!state.places
-            : !!state.modes[mode];
+      var on = mode === "all" ? allOn : !!state.modes[mode];
       btn.setAttribute("aria-pressed", String(on));
     });
     var layersBtn = $("btn-layers");
     if (layersBtn) {
-      var anyOn = allOn || !!state.paths || !!state.places ||
-        window.TransportSearch.activeModesList(state.modes).length > 0;
+      var anyOn = allOn || anyVehicle || !!state.paths || !!state.places;
       layersBtn.classList.toggle("is-active", anyOn);
     }
   }
@@ -2834,20 +2833,19 @@
       obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
-    // Mode toggle chips (Paths / Places independent of All / vehicle modes)
-    document.querySelectorAll(".mode-chip[data-mode]").forEach(function (btn) {
+    // Layer stack toggles (Paths / Places independent of vehicle modes)
+    document.querySelectorAll(".layer-stack-btn[data-layer]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (state.locked) return;
-        var mode = btn.getAttribute("data-mode");
-        if (mode === "paths") {
-          setPathsEnabled(!state.paths);
-          return;
-        }
-        if (mode === "places") {
-          setPlacesEnabled(!state.places);
-          return;
-        }
-        setModes(window.TransportSearch.toggleMode(state.modes, mode));
+        var layer = btn.getAttribute("data-layer");
+        if (layer === "paths") setPathsEnabled(!state.paths);
+        else if (layer === "places") setPlacesEnabled(!state.places);
+      });
+    });
+    document.querySelectorAll(".layer-stack-btn[data-mode]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        if (state.locked) return;
+        setModes(window.TransportSearch.toggleMode(state.modes, btn.getAttribute("data-mode")));
       });
     });
 
