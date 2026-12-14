@@ -345,6 +345,64 @@ html[data-theme="dark"] .map-tiles {
   color: var(--text-dim);
 }
 
+.layer-stack {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.layer-stack-item {
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  counter-increment: layer-stack;
+}
+
+.layer-stack-item::before {
+  content: counter(layer-stack) "  ";
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.layer-stack {
+  counter-reset: layer-stack;
+}
+
+.layer-stack-item--hud {
+  border-color: color-mix(in srgb, var(--text-dim) 55%, var(--border-strong));
+}
+
+.layer-stack-item--status {
+  border-color: color-mix(in srgb, var(--text-dim) 40%, var(--border-strong));
+}
+
+.layer-stack-item--places {
+  border-color: color-mix(in srgb, var(--mode-places) 70%, var(--border-strong));
+}
+
+.layer-stack-item--vehicles {
+  border-color: color-mix(in srgb, var(--mode-plane) 70%, var(--border-strong));
+}
+
+.layer-stack-item--paths {
+  border-color: color-mix(in srgb, var(--mode-paths) 70%, var(--border-strong));
+}
+
+.layer-stack-item--tiles {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--surface-2) 70%, var(--text-dim));
+  color: var(--text-dim);
+  font-weight: 500;
+}
+
 .menu-list {
   display: flex;
   flex-direction: column;

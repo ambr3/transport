@@ -163,6 +163,14 @@
           <p class="hud-popover-hint">
             Map works with nothing on. Turn on Plane, Bus, Train, Paths, Places, or All. Paths and Places stay separate from All.
           </p>
+          <ol class="layer-stack" aria-label="What sits on top of what, top to bottom">
+            <li class="layer-stack-item layer-stack-item--hud">Search + Layers</li>
+            <li class="layer-stack-item layer-stack-item--status">Status pill</li>
+            <li class="layer-stack-item layer-stack-item--places">Places pins</li>
+            <li class="layer-stack-item layer-stack-item--vehicles">Vehicles</li>
+            <li class="layer-stack-item layer-stack-item--paths">Paths lines</li>
+            <li class="layer-stack-item layer-stack-item--tiles">OSM map tiles</li>
+          </ol>
           <div class="controls-row">
             <div class="mode-group" role="group" aria-label="Transport modes">
               <button type="button" class="mode-chip" data-mode="all" aria-pressed="false">All</button>
