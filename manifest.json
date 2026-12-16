@@ -13,7 +13,7 @@
   "orientation": "any",
   "background_color": "#ffffff",
   "theme_color": "#ffffff",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "icons": [
     {
       "src": "static/icons/icon-192.png",

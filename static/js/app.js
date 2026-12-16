@@ -215,7 +215,7 @@
           pill.classList.add("is-warn");
           bits.push("Paths: " + state.pathError);
         } else {
-          bits.push((state.pathFeatures.length || 0) + " path lines");
+          bits.push(state.pathsLoading ? "Loading paths…" : (state.pathFeatures.length || 0) + " path lines");
         }
       }
       if (state.places) {
@@ -223,7 +223,7 @@
           pill.classList.add("is-warn");
           bits.push("Places: " + state.placeError);
         } else {
-          bits.push((state.placeFeatures.length || 0) + " places");
+          bits.push(state.placesLoading ? "Loading places…" : (state.placeFeatures.length || 0) + " places");
         }
       }
       pill.textContent = bits.join(" · ") + " · OpenStreetMap";
@@ -275,7 +275,7 @@
         pill.classList.add("is-warn");
         extraPart += " · Paths: " + state.pathError;
       } else {
-        extraPart += " · " + (state.pathFeatures.length || 0) + " paths";
+        extraPart += " · " + (state.pathsLoading ? "loading paths…" : (state.pathFeatures.length || 0) + " paths");
       }
     }
     if (state.places) {
@@ -283,7 +283,7 @@
         pill.classList.add("is-warn");
         extraPart += " · Places: " + state.placeError;
       } else {
-        extraPart += " · " + (state.placeFeatures.length || 0) + " places";
+        extraPart += " · " + (state.placesLoading ? "loading places…" : (state.placeFeatures.length || 0) + " places");
       }
     }
 
@@ -542,43 +542,143 @@
     }, immediate ? 50 : 450);
   }
 
-  function fetchPaths() {
-    if (!state.paths || !map || state.locked || state.offline) return;
-    var Paths = window.TransportPaths;
-    if (!Paths) return;
+  // Overpass can take 10-30 s. The old code aborted the request on every pan or
+  // zoom, so a moving map never finished a load. Now one request runs at a time,
+  // is never cancelled by a gesture, and the layer reloads afterwards only if the
+  // map has moved outside the area that was loaded.
+  var overlays = {
+    paths: {
+      api: "/api/paths",
+      label: "Paths",
+      pad: 0.25,
+      padMaxArea: 0.07,
+      loaded: null,
+      pending: false,
+      isOn: function () { return state.paths; },
+      lib: function () { return window.TransportPaths; },
+      getCtl: function () { return pathsFetch; },
+      setCtl: function (c) { pathsFetch = c; },
+      setLoading: function (v) { state.pathsLoading = v; },
+      tooFar: function () {
+        state.pathFeatures = [];
+        state.pathError = "Zoom in to load paths";
+        if (map) map.setPaths([]);
+      },
+      apply: function (features) {
+        state.pathFeatures = features;
+        state.pathError = null;
+        if (map) map.setPaths(features);
+      },
+      fail: function (msg) { state.pathError = msg; },
+      retry: function () {
+        window.clearTimeout(pathsTimer);
+        pathsTimer = window.setTimeout(function () {
+          pathsTimer = null;
+          fetchPaths();
+        }, 4000);
+      },
+      later: function () { schedulePathsFetch(false); }
+    },
+    places: {
+      api: "/api/places",
+      label: "Places",
+      pad: 0,
+      padMaxArea: 0,
+      loaded: null,
+      pending: false,
+      isOn: function () { return state.places; },
+      lib: function () { return window.TransportPlaces; },
+      getCtl: function () { return placesFetch; },
+      setCtl: function (c) { placesFetch = c; },
+      setLoading: function (v) { state.placesLoading = v; },
+      tooFar: function () {
+        state.placeFeatures = [];
+        state.placeError = "Zoom in to load places";
+        if (map) map.setPlaces([]);
+      },
+      apply: function (features) {
+        state.placeFeatures = features;
+        state.placeError = null;
+        if (map) map.setPlaces(features);
+      },
+      fail: function (msg) { state.placeError = msg; },
+      retry: function () {
+        window.clearTimeout(placesTimer);
+        placesTimer = window.setTimeout(function () {
+          placesTimer = null;
+          fetchPlaces();
+        }, 4000);
+      },
+      later: function () { schedulePlacesFetch(false); }
+    }
+  };
+
+  function bboxCovers(outer, inner) {
+    return !!outer && outer.south <= inner.south && outer.west <= inner.west
+      && outer.north >= inner.north && outer.east >= inner.east;
+  }
+
+  function padBbox(bbox, pad, maxArea) {
+    if (!pad) return bbox;
+    var h = bbox.north - bbox.south;
+    var w = bbox.east - bbox.west;
+    var padded = {
+      south: Math.max(-85, bbox.south - h * pad),
+      north: Math.min(85, bbox.north + h * pad),
+      west: Math.max(-180, bbox.west - w * pad),
+      east: Math.min(180, bbox.east + w * pad)
+    };
+    var area = (padded.north - padded.south) * (padded.east - padded.west);
+    return area <= maxArea ? padded : bbox;
+  }
+
+  function fetchOverlay(cfg) {
+    if (!cfg.isOn() || !map || state.locked || state.offline) return;
+    var lib = cfg.lib();
+    if (!lib) return;
     var view = map.getView();
     var bbox = map.getBbox();
-    if (!Paths.canFetch(view.zoom, bbox)) {
-      state.pathFeatures = [];
-      state.pathError = "Zoom in to load paths";
-      if (map) map.setPaths([]);
+    if (!lib.canFetch(view.zoom, bbox)) {
+      cfg.tooFar();
+      cfg.loaded = null;
       renderStatus();
       return;
     }
+    // Already have this area: nothing to ask for.
+    if (bboxCovers(cfg.loaded, bbox)) return;
+    // One request at a time; reload afterwards if the map moved on.
+    if (cfg.getCtl()) {
+      cfg.pending = true;
+      return;
+    }
+
+    var want = padBbox(bbox, cfg.pad, cfg.padMaxArea);
+    var query = "?south=" + encodeURIComponent(want.south)
+      + "&west=" + encodeURIComponent(want.west)
+      + "&north=" + encodeURIComponent(want.north)
+      + "&east=" + encodeURIComponent(want.east);
     var url;
     if (IS_REMOTE) {
       if (!WORKER_URL || !state.passphrase) return;
-      url = WORKER_URL + "/api/paths"
-        + "?south=" + encodeURIComponent(bbox.south)
-        + "&west=" + encodeURIComponent(bbox.west)
-        + "&north=" + encodeURIComponent(bbox.north)
-        + "&east=" + encodeURIComponent(bbox.east);
+      url = WORKER_URL + cfg.api + query;
     } else {
-      url = "./api/paths"
-        + "?south=" + encodeURIComponent(bbox.south)
-        + "&west=" + encodeURIComponent(bbox.west)
-        + "&north=" + encodeURIComponent(bbox.north)
-        + "&east=" + encodeURIComponent(bbox.east);
+      url = "." + cfg.api + query;
     }
-    if (pathsFetch && pathsFetch.abort) {
-      try { pathsFetch.abort(); } catch (abortErr) { /* ignore */ }
-    }
+
     var controller = typeof AbortController === "function" ? new AbortController() : null;
-    pathsFetch = controller;
-    var pathsReq = (state.pathsReq || 0) + 1;
-    state.pathsReq = pathsReq;
+    cfg.setCtl(controller || {});
+    var token = cfg.getCtl();
+    cfg.pending = false;
+    cfg.setLoading(true);
+    renderStatus();
     var headers = {};
     if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
+
+    function finish() {
+      if (cfg.getCtl() === token) cfg.setCtl(null);
+      cfg.setLoading(false);
+    }
+
     window.fetch(url, {
       method: "GET",
       cache: "no-store",
@@ -594,100 +694,31 @@
       }
       return resp.json();
     }).then(function (raw) {
-      if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
-      if (pathsFetch === controller) pathsFetch = null;
-      var features = Paths.normalizeFeatures(raw);
-      state.pathFeatures = features;
-      state.pathError = null;
-      if (map) map.setPaths(features);
+      if (cfg.getCtl() !== token) return; // layer switched off or reset meanwhile
+      finish();
+      if (!cfg.isOn() || state.locked) return;
+      cfg.apply(lib.normalizeFeatures(raw));
+      cfg.loaded = want;
       renderStatus();
+      if (cfg.pending) {
+        cfg.pending = false;
+        cfg.later();
+      }
     }).catch(function (err) {
       if (err && err.name === "AbortError") return;
-      if (pathsReq !== state.pathsReq || !state.paths || state.locked) return;
-      if (pathsFetch === controller) pathsFetch = null;
-      state.pathError = err && err.message ? err.message : "Paths failed";
-      // Keep last good lines on a transient Overpass failure; retry shortly.
+      if (cfg.getCtl() !== token) return;
+      finish();
+      if (!cfg.isOn() || state.locked) return;
+      cfg.loaded = null;
+      cfg.fail(err && err.message ? err.message : cfg.label + " failed");
       renderStatus();
-      window.clearTimeout(pathsTimer);
-      pathsTimer = window.setTimeout(function () {
-        pathsTimer = null;
-        if (state.paths && !state.locked && !state.offline) fetchPaths();
-      }, 4000);
+      if (!state.offline) cfg.retry();
     });
   }
 
-  function fetchPlaces() {
-    if (!state.places || !map || state.locked || state.offline) return;
-    var Places = window.TransportPlaces;
-    if (!Places) return;
-    var view = map.getView();
-    var bbox = map.getBbox();
-    if (!Places.canFetch(view.zoom, bbox)) {
-      state.placeFeatures = [];
-      state.placeError = "Zoom in to load places";
-      if (map) map.setPlaces([]);
-      renderStatus();
-      return;
-    }
-    var url;
-    if (IS_REMOTE) {
-      if (!WORKER_URL || !state.passphrase) return;
-      url = WORKER_URL + "/api/places"
-        + "?south=" + encodeURIComponent(bbox.south)
-        + "&west=" + encodeURIComponent(bbox.west)
-        + "&north=" + encodeURIComponent(bbox.north)
-        + "&east=" + encodeURIComponent(bbox.east);
-    } else {
-      url = "./api/places"
-        + "?south=" + encodeURIComponent(bbox.south)
-        + "&west=" + encodeURIComponent(bbox.west)
-        + "&north=" + encodeURIComponent(bbox.north)
-        + "&east=" + encodeURIComponent(bbox.east);
-    }
-    if (placesFetch && placesFetch.abort) {
-      try { placesFetch.abort(); } catch (abortErr) { /* ignore */ }
-    }
-    var controller = typeof AbortController === "function" ? new AbortController() : null;
-    placesFetch = controller;
-    var placesReq = (state.placesReq || 0) + 1;
-    state.placesReq = placesReq;
-    var headers = {};
-    if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
-    window.fetch(url, {
-      method: "GET",
-      cache: "no-store",
-      credentials: IS_REMOTE ? "omit" : "same-origin",
-      referrerPolicy: "no-referrer",
-      headers: headers,
-      signal: controller ? controller.signal : undefined
-    }).then(function (resp) {
-      if (!resp.ok) {
-        return resp.json().catch(function () { return {}; }).then(function (body) {
-          throw new Error((body && body.error) || ("HTTP " + resp.status));
-        });
-      }
-      return resp.json();
-    }).then(function (raw) {
-      if (placesReq !== state.placesReq || !state.places || state.locked) return;
-      if (placesFetch === controller) placesFetch = null;
-      var features = Places.normalizeFeatures(raw);
-      state.placeFeatures = features;
-      state.placeError = null;
-      if (map) map.setPlaces(features);
-      renderStatus();
-    }).catch(function (err) {
-      if (err && err.name === "AbortError") return;
-      if (placesReq !== state.placesReq || !state.places || state.locked) return;
-      if (placesFetch === controller) placesFetch = null;
-      state.placeError = err && err.message ? err.message : "Places failed";
-      renderStatus();
-      window.clearTimeout(placesTimer);
-      placesTimer = window.setTimeout(function () {
-        placesTimer = null;
-        if (state.places && !state.locked && !state.offline) fetchPlaces();
-      }, 4000);
-    });
-  }
+  function fetchPaths() { fetchOverlay(overlays.paths); }
+
+  function fetchPlaces() { fetchOverlay(overlays.places); }
 
   function setModes(nextModes) {
     state.modes = nextModes;
@@ -731,6 +762,9 @@
   // ------------------------------------------------------------- data fetch
 
   function abortPathsFetch() {
+    overlays.paths.loaded = null;
+    overlays.paths.pending = false;
+    state.pathsLoading = false;
     if (pathsFetch && pathsFetch.abort) {
       try { pathsFetch.abort(); } catch (err) { /* ignore */ }
     }
@@ -740,6 +774,9 @@
   }
 
   function abortPlacesFetch() {
+    overlays.places.loaded = null;
+    overlays.places.pending = false;
+    state.placesLoading = false;
     if (placesFetch && placesFetch.abort) {
       try { placesFetch.abort(); } catch (err) { /* ignore */ }
     }

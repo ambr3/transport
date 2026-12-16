@@ -262,6 +262,8 @@
 
     // Soft drop shadow under markers; switched off for very dense maps (cost).
     var softShadows = true;
+    var interactUntil = 0;
+    var wheelTimer = 0;
 
     function shadowOn(ctx) {
       if (!softShadows) return;
@@ -710,7 +712,10 @@
     function drawVehicles() {
       vehCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vehCtx.clearRect(0, 0, width, height);
-      softShadows = vehicles.length + placeFeatures.length <= 220;
+      // Soft shadows cost a blur per marker, so skip them while the map is moving
+      // and on dense maps; they come back as soon as the gesture ends.
+      var moving = activePointers.size > 0 || !!flyRaf || Date.now() < interactUntil;
+      softShadows = !moving && vehicles.length + placeFeatures.length <= 120;
       drawPaths();
       drawPlaces();
       if (!vehicles.length) return;
@@ -857,6 +862,7 @@
       }
 
       activePointers.set(ev.pointerId, pt);
+      interactUntil = Date.now() + 180;
 
       if (activePointers.size === 2 && pinchStart) {
         onUserGesture();
@@ -904,6 +910,8 @@
       if (wasSingleTap) {
         activateHit(pt);
       }
+      interactUntil = 0;
+      scheduleDraw();
     }
 
     function onWheel(ev) {
@@ -913,6 +921,9 @@
       var pt = canvasPoint(ev);
       var step = ev.deltaY < 0 ? 0.6 : -0.6;
       view = Geo.zoomAroundPoint(view, width, height, view.zoom + step, pt.x, pt.y);
+      interactUntil = Date.now() + 220;
+      root.clearTimeout(wheelTimer);
+      wheelTimer = root.setTimeout(scheduleDraw, 260);
       scheduleDraw();
       notifyViewChanged(false);
     }
