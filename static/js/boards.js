@@ -17,7 +17,20 @@
     if (raw == null) return "";
     var s = String(raw).trim();
     if (s.length === 4 && /^\d{4}$/.test(s)) return s.slice(0, 2) + ":" + s.slice(2);
-    if (s.indexOf("T") !== -1 && s.length >= 16) return s.slice(11, 16);
+    if (s.indexOf("T") !== -1 && s.length >= 16) {
+      // A time with Z or an offset is shown as UK clock time; a plain local time is kept as written.
+      if (/(Z|[+-]\d{2}:?\d{2})$/.test(s)) {
+        var d = new Date(s);
+        if (!isNaN(d.getTime())) {
+          try {
+            return new Intl.DateTimeFormat("en-GB", {
+              timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+            }).format(d);
+          } catch (err) { /* fall through */ }
+        }
+      }
+      return s.slice(11, 16);
+    }
     return s;
   }
 
@@ -194,6 +207,103 @@
     };
   }
 
+  // ------------------------------------------------------ bus trip: next stops
+
+  var CLOCK_RE = /^(?:(\d{1,2}) )?(\d{1,2}):(\d{2})(?::\d{2})?$/;
+
+  /** "21:30", "21:30:00" or "1 00:15" (next day) to minutes from service-day midnight. */
+  function clockMinutes(raw) {
+    var m = CLOCK_RE.exec(String(raw || "").trim());
+    if (!m) return null;
+    var h = Number(m[2]);
+    var min = Number(m[3]);
+    if (h > 47 || min > 59) return null;
+    return (m[1] ? Number(m[1]) * 1440 : 0) + h * 60 + min;
+  }
+
+  /**
+   * Turn a bus trip payload into stops with minutes since the service day began.
+   * Times past midnight are unwrapped so the list keeps rising.
+   */
+  function normalizeBusTrip(payload) {
+    var data = payload && typeof payload === "object" ? payload : {};
+    var times = Array.isArray(data.times) ? data.times : [];
+    var stops = [];
+    var offset = 0;
+    var prev = -1;
+    for (var i = 0; i < times.length && stops.length < 300; i++) {
+      var t = times[i];
+      if (!t || typeof t !== "object") continue;
+      var aimed = clockMinutes(t.aimed_arrival_time);
+      if (aimed === null) aimed = clockMinutes(t.aimed_departure_time);
+      var expected = clockMinutes(t.expected_arrival_time);
+      if (expected === null) expected = clockMinutes(t.expected_departure_time);
+      var when = expected !== null ? expected : aimed;
+      if (when === null) continue;
+      // Only a big backwards jump means the trip passed midnight (small ones are live-time noise).
+      if (when + offset < prev - 720) offset += 1440;
+      var at = when + offset;
+      prev = at;
+      stops.push({
+        name: String(t.name || "").trim() || "Stop",
+        atco: String(t.atco || ""),
+        when: at,
+        aimed: aimed === null ? null : aimed + offset,
+        live: expected !== null
+      });
+    }
+    return { headsign: String(data.headsign || "").trim(), stops: stops };
+  }
+
+  /** Current Europe/London day number and minutes past midnight. */
+  function londonNow(nowMs) {
+    var parts = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Europe/London",
+      year: "numeric", month: "2-digit", day: "2-digit",
+      hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+    }).formatToParts(new Date(nowMs));
+    var v = {};
+    for (var i = 0; i < parts.length; i++) v[parts[i].type] = Number(parts[i].value);
+    return {
+      day: Math.floor(Date.UTC(v.year, v.month - 1, v.day) / 86400000),
+      minutes: v.hour * 60 + v.minute
+    };
+  }
+
+  function dayNumber(iso) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso || ""));
+    return m ? Math.floor(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) / 86400000) : null;
+  }
+
+  function formatClock(minutes) {
+    var m = ((minutes % 1440) + 1440) % 1440;
+    var h = Math.floor(m / 60);
+    var mm = m % 60;
+    return (h < 10 ? "0" : "") + h + ":" + (mm < 10 ? "0" : "") + mm;
+  }
+
+  /** Next stops still ahead of the bus (journeyDate is YYYY-MM-DD from the live feed). */
+  function upcomingStops(trip, journeyDate, nowMs, limit) {
+    var stops = trip && Array.isArray(trip.stops) ? trip.stops : [];
+    var now = londonNow(nowMs);
+    var jd = dayNumber(journeyDate);
+    var nowMin = (jd === null ? 0 : (now.day - jd) * 1440) + now.minutes;
+    var out = [];
+    for (var i = 0; i < stops.length && out.length < (limit || 4); i++) {
+      var s = stops[i];
+      if (s.when < nowMin - 1) continue;
+      out.push({
+        name: s.name,
+        atco: s.atco,
+        time: formatClock(s.when),
+        inMin: Math.max(0, s.when - nowMin),
+        live: s.live,
+        late: s.aimed !== null && s.live ? s.when - s.aimed : null
+      });
+    }
+    return out;
+  }
+
   function filterStopsByQuery(stops, query) {
     var q = String(query || "").trim().toLowerCase();
     var list = Array.isArray(stops) ? stops : [];
@@ -215,6 +325,9 @@
     normalizeBoard: normalizeBoard,
     normalizeBusStops: normalizeBusStops,
     normalizeBusTimes: normalizeBusTimes,
+    normalizeBusTrip: normalizeBusTrip,
+    upcomingStops: upcomingStops,
+    londonNow: londonNow,
     filterStopsByQuery: filterStopsByQuery
   };
 })(typeof window !== "undefined" ? window : globalThis);

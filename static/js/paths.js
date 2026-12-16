@@ -34,15 +34,15 @@
       var f = rows[i];
       if (!f || typeof f !== "object") continue;
       var kind = String(f.kind || "");
-      if (!KIND_LABELS[kind]) continue;
+      if (!Object.prototype.hasOwnProperty.call(KIND_LABELS, kind)) continue;
       var coords = Array.isArray(f.coords) ? f.coords : [];
       if (coords.length < 2) continue;
       var clean = [];
       for (var j = 0; j < coords.length; j++) {
         var pt = coords[j];
         if (!Array.isArray(pt) || pt.length < 2) continue;
-        var lat = Number(pt[0]);
-        var lon = Number(pt[1]);
+        var lat = typeof pt[0] === "number" ? pt[0] : NaN;
+        var lon = typeof pt[1] === "number" ? pt[1] : NaN;
         if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
         clean.push([lat, lon]);
       }
@@ -68,7 +68,35 @@
     return typeof zoom === "number" && zoom >= MIN_ZOOM && bboxArea(bbox) <= MAX_BBOX_AREA;
   }
 
+  // 3 mph walking, 9 mph cycling (as km/h; distances are shown in miles).
+  var WALK_KMH = 3 * 1.609344;
+  var RIDE_KMH = 9 * 1.609344;
+
+  /** Rough travel time: walking, or cycling for cycle routes and cycleways. */
+  function estimate(kind, km) {
+    var ride = kind === "cycle_route" || kind === "cycleway";
+    var minutes = Math.max(1, Math.round((km / (ride ? RIDE_KMH : WALK_KMH)) * 60));
+    return { ride: ride, minutes: minutes };
+  }
+
+  /** Distance in UK units: yards when short, otherwise miles. Input is kilometres. */
+  function formatMiles(km) {
+    var miles = km / 1.609344;
+    if (miles < 0.1) return Math.round(km * 1093.6133) + " yd";
+    return (Math.round(miles * 100) / 100) + " mi";
+  }
+
+  function formatMinutes(minutes) {
+    if (minutes < 60) return minutes + " min";
+    var h = Math.floor(minutes / 60);
+    var m = minutes % 60;
+    return h + " h" + (m ? " " + m + " min" : "");
+  }
+
   root.TransportPaths = {
+    estimate: estimate,
+    formatMiles: formatMiles,
+    formatMinutes: formatMinutes,
     MIN_ZOOM: MIN_ZOOM,
     KIND_LABELS: KIND_LABELS,
     KIND_COLOURS: KIND_COLOURS,

@@ -10,6 +10,7 @@ only after the user opts in from search.
 from __future__ import annotations
 
 import json
+import math
 import re
 import threading
 import time
@@ -22,21 +23,25 @@ RAILINFO_STATIONS_URL = "https://api.railinfo.uk/stations"
 RAILINFO_BOARD_URL = "https://api.railinfo.uk/boards/{crs}/{kind}"
 BUSTIMES_STOPS_URL = "https://bustimes.org/stops.json"
 BUSTIMES_TIMES_URL = "https://bustimes.org/stops/{atco}/times.json"
+BUSTIMES_TRIP_URL = "https://bustimes.org/api/trips/{trip}/"
 DEFAULT_USER_AGENT = "SeclusaTransport/0.1 (local-only PWA)"
 MAX_JSON_BYTES = 2 * 1024 * 1024
 CRS_RE = re.compile(r"^[A-Za-z]{3}$")
 ATCO_RE = re.compile(r"^[A-Za-z0-9:_-]{1,64}$")
+TRIP_RE = re.compile(r"^[0-9]{1,12}$")
 MAX_STOP_NAME_LEN = 120
 _STATION_CACHE_TTL = 120.0
 _BOARD_CACHE_TTL = 45.0
 _STOPS_CACHE_TTL = 300.0
 _TIMES_CACHE_TTL = 45.0
+_TRIP_CACHE_TTL = 30.0
 
 _lock = threading.Lock()
 _station_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _board_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _stops_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _times_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_trip_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 
 
 def validate_crs(crs: str) -> str:
@@ -50,6 +55,13 @@ def validate_atco(atco: str) -> str:
     clean = (atco or "").strip()
     if not ATCO_RE.match(clean) or ".." in clean or "/" in clean:
         raise ValueError("Invalid bus stop code")
+    return clean
+
+
+def validate_trip_id(trip: str) -> str:
+    clean = (trip or "").strip()
+    if not TRIP_RE.match(clean):
+        raise ValueError("Invalid bus trip id")
     return clean
 
 
@@ -312,6 +324,8 @@ def fetch_bus_stops(
     timeout: float = 12.0,
     fetcher: Callable[..., bytes] | None = None,
 ) -> list[dict[str, Any]]:
+    if not all(math.isfinite(v) for v in (west, south, east, north)):
+        raise ValueError("Invalid bbox")
     area = abs(east - west) * abs(north - south)
     if area <= 0 or area > 0.15:
         raise ValueError("Bus stop search area is too large — zoom in")
@@ -330,6 +344,60 @@ def fetch_bus_stops(
     with _lock:
         _stops_cache[key] = (now, stops)
     return stops
+
+
+def normalize_bus_trip(payload: Any) -> dict[str, Any]:
+    """Keep only what the card needs: headsign plus each stop and its times."""
+    data = payload if isinstance(payload, dict) else {}
+    times = data.get("times") if isinstance(data.get("times"), list) else []
+    keep = (
+        "aimed_arrival_time",
+        "aimed_departure_time",
+        "expected_arrival_time",
+        "expected_departure_time",
+    )
+    out: list[dict[str, Any]] = []
+    for item in times[:300]:
+        if not isinstance(item, dict):
+            continue
+        stop = item.get("stop") if isinstance(item.get("stop"), dict) else {}
+        row: dict[str, Any] = {
+            "name": str(stop.get("name") or "")[:MAX_STOP_NAME_LEN],
+            "atco": str(stop.get("atco_code") or "")[:64],
+        }
+        for key in keep:
+            val = item.get(key)
+            row[key] = val if isinstance(val, str) and len(val) <= 16 else None
+        out.append(row)
+    return {
+        "id": data.get("id") if isinstance(data.get("id"), int) else None,
+        "headsign": str(data.get("headsign") or "")[:MAX_STOP_NAME_LEN],
+        "times": out,
+        "source": "bustimes.org",
+    }
+
+
+def fetch_bus_trip(
+    trip: str,
+    *,
+    user_agent: str = DEFAULT_USER_AGENT,
+    timeout: float = 12.0,
+    fetcher: Callable[..., bytes] | None = None,
+) -> dict[str, Any]:
+    clean = validate_trip_id(trip)
+    now = time.monotonic()
+    with _lock:
+        hit = _trip_cache.get(clean)
+        if hit and now - hit[0] < _TRIP_CACHE_TTL:
+            return hit[1]
+    url = BUSTIMES_TRIP_URL.format(trip=clean)
+    parsed = _fetch_json(url, user_agent, timeout, fetcher)
+    result = normalize_bus_trip(parsed)
+    with _lock:
+        if len(_trip_cache) > 200:
+            _trip_cache.clear()
+        _trip_cache[clean] = (now, result)
+    return result
 
 
 def fetch_bus_times(

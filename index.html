@@ -12,10 +12,10 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.4.1">
+  <meta name="version" content="0.5.0">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
-  <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
+  <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
 
   <!--
     Strict CSP:
@@ -29,6 +29,7 @@
 
   <title>Seclusa Transport</title>
 
+  <script src="static/js/startup-boot.js"></script>
   <script src="static/js/theme-boot.js"></script>
   <link rel="stylesheet" href="static/css/seclusa-base.css">
   <link rel="stylesheet" href="static/css/app.css">
@@ -118,7 +119,7 @@
           </div>
           <p class="site-credits">
             <a href="LICENSE.txt">GPL-3.0</a>
-            · <span id="app-version">v0.4.1</span>
+            · <span id="app-version">v0.5.0</span>
             · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
             <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
               <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -182,6 +183,9 @@
 
   <!-- Zoom and UK overview controls -->
   <div class="map-controls" role="group" aria-label="Map zoom controls">
+    <button type="button" class="map-ctrl-btn map-ctrl-btn--locate" id="btn-locate" aria-label="Show my location" aria-pressed="false" title="Show my location (the reading is not sent or saved)">
+      <svg class="map-ctrl-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
     <button type="button" class="map-ctrl-btn" id="btn-zoom-in" aria-label="Zoom in" title="Zoom in (+)">+</button>
     <button type="button" class="map-ctrl-btn" id="btn-zoom-out" aria-label="Zoom out" title="Zoom out (−)">−</button>
     <button type="button" class="map-ctrl-btn map-ctrl-btn--text" id="btn-reset-uk" aria-label="Reset map to United Kingdom" title="Reset to UK (0)">UK</button>
@@ -193,7 +197,6 @@
       class="vehicle-card"
       id="vehicle-card"
       aria-label="Selected transport details"
-      aria-live="polite"
       data-size="peek"
       hidden
     >
@@ -219,6 +222,12 @@
       </div>
 
       <div class="card-panel" id="card-panel-overview" role="tabpanel" aria-labelledby="card-tab-overview">
+        <section class="card-stops" id="card-stops" aria-label="Next stops" hidden>
+          <h3 class="card-stops-title">Next stops</h3>
+          <button type="button" class="btn card-stops-btn" id="btn-load-stops">Show next stops</button>
+          <ol class="card-stops-list" id="card-stops-list"></ol>
+          <p class="card-stops-note" id="card-stops-note"></p>
+        </section>
         <dl class="card-fields" id="card-fields"></dl>
       </div>
 
@@ -243,6 +252,7 @@
       <div class="card-actions">
         <button type="button" class="btn" id="btn-follow" aria-pressed="false">Follow</button>
         <button type="button" class="btn" id="btn-recentre">Recentre</button>
+        <button type="button" class="btn" id="btn-share">Share</button>
       </div>
     </aside>
 
@@ -361,10 +371,10 @@
       <strong>Active live feeds:</strong> <span id="sources-feed-name">None switched on yet</span>
     </p>
     <p class="sheet-hint" id="sources-privacy-note">
-      Map-only works with every layer off — search towns on the map. Live feeds, Paths, and Places are looked up only after you tap that button. Lookup place sends the typed name (not GPS). No account, no adverts, no tracking. The app does not use where you are standing.
+      Map-only works with every layer off — search towns on the map. Live feeds, Paths, and Places are looked up only after you tap that button. Lookup place sends the typed name. No account, no adverts, no tracking. Your location is used only if you tap the location button. The app does not send or save it, but the map then moves there, so any layer that is on looks up that area.
     </p>
     <p class="sheet-hint" id="sources-network-note">
-      The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
+      The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about. See "What data is taken" below.
     </p>
     <p class="sheet-hint" id="sources-passphrase-note">
       Information only — not navigation. Third-party data can be wrong or late; do not treat it as fact. Check real boards and signs. The front-page password is one shared lock, not a private login. On Android, use Menu → Install app when it appears; on iPhone use Share → Add to Home Screen.
@@ -372,32 +382,56 @@
   </div>
 
   <div class="sheet-block">
-    <p class="sheet-label">Where it comes from</p>
+    <p class="sheet-label">What data is taken</p>
+    <div class="source-cards">
+      <article class="source-card" id="data-sent">
+        <div class="source-card-head">
+          <strong>Leaves your device</strong>
+          <span class="source-licence">Only when needed</span>
+        </div>
+        <p class="source-desc"><strong>Always:</strong> your IP address and the map area you view go to the OpenStreetMap tile servers. The web address of this app goes with it.</p>
+        <p class="source-desc"><strong>Public site:</strong> the shared password goes to the Cloudflare helper on every open (to check it). Cloudflare also sees your IP address.</p>
+        <p class="source-desc"><strong>Layer on:</strong> the map area (Paths, Places, Buses, bus stops), the map centre and radius (Planes), the station, stop or trip you pick (Trains, Buses), or the town name you type (Lookup place). Only that layer sends it, and only while it is on.</p>
+        <p class="source-desc"><strong>Never sent:</strong> the GPS reading itself, your name, an account, analytics, adverts or cookies. (If a layer is on after you tap the location button, the map area it looks up is where you are.)</p>
+      </article>
+      <article class="source-card" id="data-saved">
+        <div class="source-card-head">
+          <strong>Saved on this device</strong>
+          <span class="source-licence">Clear all saved data erases it</span>
+        </div>
+        <p class="source-desc">The password you typed (public site), the last map position, up to 10 recent searches (kept 3 days), theme, and that you saw the tour. Plus the app's own files so it starts offline.</p>
+        <p class="source-desc">The location button does not save your position. The map then moves there and is saved like any other map position once you move it.</p>
+      </article>
+    </div>
+  </div>
+
+  <div class="sheet-block">
+    <p class="sheet-label">Where it comes from, and the licence</p>
     <div class="source-cards">
       <article class="source-card">
         <div class="source-card-head">
           <strong>Map — OpenStreetMap</strong>
-          <span class="source-licence">Free map</span>
+          <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">A free map made by volunteers. They can see which part of the map you are looking at.</p>
+        <p class="source-desc">A free map made by volunteers. The tile servers see your IP address and which part of the map you look at.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
           <strong>Planes — adsb.lol</strong>
-          <span class="source-licence">Free map licence</span>
+          <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">Planes around the map centre (up to 250 nautical miles). They see that area, not a town name. Not for flying. Coverage depends on volunteer radio receivers.</p>
+        <p class="source-desc">Planes around the map centre (up to 250 nautical miles). They see the map centre point and radius (via the Cloudflare helper), not a town name. Not for flying. Coverage depends on volunteer radio receivers.</p>
         <p class="source-credit">Aircraft positions were obtained from adsb.lol and are available under the <a href="https://opendatacommons.org/licenses/odbl/1-0/" rel="noopener noreferrer">Open Database Licence</a>.</p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
           <strong id="source-bus-title">Buses and bus stops — bustimes.org</strong>
-          <span class="source-licence" id="source-bus-licence">Government open data</span>
+          <span class="source-licence" id="source-bus-licence">Licence: OGL v3.0</span>
         </div>
-        <p class="source-desc" id="source-bus-desc">UK government bus data, shown via bustimes.org through the app helper. The helper asks for the area on the map, and the stop if you ask for times. The app asks you first before a named stop.</p>
+        <p class="source-desc" id="source-bus-desc">Public site: bustimes.org (built on UK government bus open data) through the Cloudflare helper. A local copy uses England bus data from the Department for Transport instead. They see the map area, the stop if you ask for times, and the bus trip if you tap Show next stops. The app asks you first before a named stop.</p>
         <p class="source-credit" id="source-bus-credit">Contains public sector information licensed under the <a href="https://www.nationalarchives.gov.uk/doc/open-government-licence/version/3/" rel="noopener noreferrer">Open Government Licence v3.0</a>.</p>
         <p class="source-credit">The information has been taken from the bus open data digital service internet site.</p>
         <p class="source-credit">While the Secretary of State strives to preserve the integrity and quality of information on the bus open data digital service internet site, the Secretary of State cannot warrant the accuracy or quality of the information on the site.</p>
@@ -408,7 +442,7 @@
       <article class="source-card">
         <div class="source-card-head">
           <strong>Trains and station boards — railinfo.uk</strong>
-          <span class="source-licence">National Rail data</span>
+          <span class="source-licence">Licence: OGL v3.0 · National Rail terms</span>
         </div>
         <p class="source-desc">From Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. The app asks you first. Check the real board.</p>
         <p class="source-credit"><a href="https://www.nationalrail.co.uk/" rel="noopener noreferrer">Powered by National Rail Enquiries</a></p>
@@ -418,28 +452,28 @@
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong>Paths and cycle routes — OpenStreetMap</strong>
-          <span class="source-licence">Free map</span>
+          <strong>Paths and cycle routes — OpenStreetMap (Overpass)</strong>
+          <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">Footpaths, bridleways, cycleways, and signed cycle routes for the area on screen (worldwide OpenStreetMap tags; UK rights of way included). Paths is its own button. They can see that area. Check the signs.</p>
+        <p class="source-desc">Footpaths, bridleways, cycleways, and signed cycle routes for the area on screen (worldwide OpenStreetMap tags; UK rights of way included). Paths is its own button. The Overpass servers (overpass-api.de, overpass.openstreetmap.fr, overpass.kumi.systems) see that area. Check the signs.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
-          <strong>Places — OpenStreetMap</strong>
-          <span class="source-licence">Free map</span>
+          <strong>Places — OpenStreetMap (Overpass)</strong>
+          <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">Restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Places is its own button and starts off. They can see that area, not GPS. Tags can be wrong — not a guidebook.</p>
+        <p class="source-desc">Restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Places is its own button and starts off. The Overpass servers (same list as Paths) see that area. Tags can be wrong — not a guidebook.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
 
       <article class="source-card">
         <div class="source-card-head">
           <strong>Town search — Nominatim / Photon</strong>
-          <span class="source-licence">Free map</span>
+          <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">Lookup place sends the typed name through the app helper to OpenStreetMap Nominatim (Photon if needed). No GPS. Use it when the offline UK list does not have the town.</p>
+        <p class="source-desc">Lookup place sends the typed name through the app helper to OpenStreetMap Nominatim, then to Photon (photon.komoot.io, also OpenStreetMap data) if needed. No GPS. Use it when the offline UK list does not have the town.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
     </div>
@@ -549,7 +583,7 @@
         </svg>
       </div>
       <h2 class="tour-title" id="tour-title-3">Private by design</h2>
-      <p class="tour-text">No account, no tracking, no GPS. A layer only asks the internet after you turn it on. Information only, not navigation.</p>
+      <p class="tour-text">No account, no tracking. Your location is used only if you tap the location button, and the app does not send or save the reading itself. A layer only asks the internet after you turn it on. Information only, not navigation.</p>
     </div>
     <div class="tour-foot">
       <div class="tour-dots" aria-hidden="true">
@@ -574,6 +608,7 @@
 <script src="static/js/paths.js"></script>
 <script src="static/js/places.js"></script>
 <script src="static/js/search.js"></script>
+<script src="static/js/share.js"></script>
 <script src="static/js/map.js"></script>
 <script src="static/js/app.js"></script>
 <script src="static/js/ui.js"></script>

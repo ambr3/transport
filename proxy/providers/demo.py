@@ -4,7 +4,7 @@ Generates deterministic, smoothly moving UK stand-in vehicles so the map,
 mode controls, unified search, and detail cards can be shaped before any
 external transport API is chosen.
 
-Honesty rule (PLAN.md): stand-in data is never presented as live, and never
+Honesty rule (project rule): stand-in data is never presented as live, and never
 names an external transport provider that was not actually called.
 """
 

@@ -41,9 +41,9 @@
       var f = rows[i];
       if (!f || typeof f !== "object") continue;
       var kind = String(f.kind || "");
-      if (!KIND_LABELS[kind]) continue;
-      var lat = Number(f.lat);
-      var lon = Number(f.lon);
+      if (!Object.prototype.hasOwnProperty.call(KIND_LABELS, kind)) continue;
+      var lat = typeof f.lat === "number" ? f.lat : NaN;
+      var lon = typeof f.lon === "number" ? f.lon : NaN;
       if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
       if (lat < -90 || lat > 90 || lon < -180 || lon > 180) continue;
       var name = f.name ? String(f.name).trim() : "";

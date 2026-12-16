@@ -307,6 +307,26 @@
     return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   }
 
+  /** Length in kilometres of a [[lat, lon], ...] line. */
+  function pathLengthKm(coords) {
+    if (!Array.isArray(coords)) return 0;
+    var total = 0;
+    for (var i = 1; i < coords.length; i++) {
+      total += distanceKm(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
+    }
+    return total;
+  }
+
+  /** Distance in pixels from point (px, py) to the segment (ax, ay)-(bx, by). */
+  function distToSegment(px, py, ax, ay, bx, by) {
+    var dx = bx - ax;
+    var dy = by - ay;
+    var len2 = dx * dx + dy * dy;
+    var t = len2 === 0 ? 0 : ((px - ax) * dx + (py - ay) * dy) / len2;
+    t = Math.max(0, Math.min(1, t));
+    return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+  }
+
   function formatCoord(lat, lon) {
     var ns = lat >= 0 ? "N" : "S";
     var ew = lon >= 0 ? "E" : "W";
@@ -332,6 +352,8 @@
     hitScreenItem: hitScreenItem,
     findVehicleAtPoint: findVehicleAtPoint,
     distanceKm: distanceKm,
+    pathLengthKm: pathLengthKm,
+    distToSegment: distToSegment,
     formatCoord: formatCoord
   };
 })(window);

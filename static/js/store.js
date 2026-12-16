@@ -283,7 +283,13 @@
     removeRaw(KEY_VIEW);
     removeRaw(KEY_SETTINGS);
     removeRaw(KEY_TOUR);
-    clearAppCaches();
+    // The cache holds only the app's own files. Put them back so offline start still works.
+    return clearAppCaches().then(function () {
+      try {
+        var nav = window.navigator;
+        if (nav.serviceWorker && nav.serviceWorker.controller) nav.serviceWorker.controller.postMessage("reprecache");
+      } catch (err) { /* ignore */ }
+    });
   }
 
   window.Store = {

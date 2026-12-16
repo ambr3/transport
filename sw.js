@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.4.1";
+const VERSION = "0.5.0";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -22,6 +22,7 @@ const PRECACHE = [
   "./static/css/seclusa-base.css",
   "./static/css/app.css",
   "./static/css/pro.css",
+  "./static/js/startup-boot.js",
   "./static/js/theme-boot.js",
   "./static/js/theme.js",
   "./static/js/store.js",
@@ -30,6 +31,7 @@ const PRECACHE = [
   "./static/js/feeds.js",
   "./static/js/boards.js",
   "./static/js/paths.js",
+  "./static/js/share.js",
   "./static/js/places.js",
   "./static/js/search.js",
   "./static/js/map.js",
@@ -84,6 +86,7 @@ const REQUIRED = [
   "./static/css/seclusa-base.css",
   "./static/css/app.css",
   "./static/css/pro.css",
+  "./static/js/startup-boot.js",
   "./static/js/theme-boot.js",
   "./static/js/theme.js",
   "./static/js/store.js",
@@ -92,6 +95,7 @@ const REQUIRED = [
   "./static/js/feeds.js",
   "./static/js/boards.js",
   "./static/js/paths.js",
+  "./static/js/share.js",
   "./static/js/places.js",
   "./static/js/search.js",
   "./static/js/map.js",
@@ -113,6 +117,18 @@ self.addEventListener("install", (event) => {
         }
       }
       await self.skipWaiting();
+    })()
+  );
+});
+
+// After "Clear all saved data" the page asks the worker to put the app shell back,
+// so the next offline start still works.
+self.addEventListener("message", (event) => {
+  if (event.data !== "reprecache") return;
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(CACHE);
+      await Promise.allSettled(PRECACHE.map((url) => cache.add(new Request(url, { cache: "reload" }))));
     })()
   );
 });

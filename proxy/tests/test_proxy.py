@@ -222,7 +222,7 @@ class LocalServerHTTPTests(unittest.TestCase):
         self.assertIn("connect-src 'self'", csp)
         self.assertIn("img-src 'self' data:", csp)
         self.assertIn("frame-ancestors 'none'", csp)
-        self.assertIn("geolocation=()", headers.get("Permissions-Policy", ""))
+        self.assertIn("geolocation=(self)", headers.get("Permissions-Policy", ""))
         self.assertEqual(headers.get("Referrer-Policy"), "no-referrer")
         self.assertEqual(headers.get("X-Content-Type-Options"), "nosniff")
         self.assertEqual(headers.get("Cross-Origin-Opener-Policy"), "same-origin")
@@ -680,6 +680,47 @@ class BoardNormalizerTests(unittest.TestCase):
         )
         self.assertEqual(times["rows"][0]["line"], "31")
         self.assertEqual(times["rows"][0]["time"], "12:45")
+
+
+class BusTripTests(unittest.TestCase):
+    def test_trip_id_validation_and_normalizer_drops_tracks(self) -> None:
+        from proxy.boards import fetch_bus_trip, normalize_bus_trip, validate_trip_id
+
+        self.assertEqual(validate_trip_id(" 628432471 "), "628432471")
+        for bad in ("", "12ab", "../1", "1" * 13, "1/2"):
+            with self.assertRaises(ValueError):
+                validate_trip_id(bad)
+        raw = {
+            "id": 7,
+            "headsign": "Leicester",
+            "times": [
+                {
+                    "stop": {"atco_code": "1800SHIC0G1", "name": "Shudehill", "location": [1, 2]},
+                    "aimed_departure_time": "21:30",
+                    "expected_departure_time": "22:00",
+                    "track": [[1, 2], [3, 4]],
+                },
+                "junk",
+            ],
+        }
+        trip = normalize_bus_trip(raw)
+        self.assertEqual(trip["headsign"], "Leicester")
+        self.assertEqual(len(trip["times"]), 1)
+        row = trip["times"][0]
+        self.assertEqual(row["name"], "Shudehill")
+        self.assertEqual(row["expected_departure_time"], "22:00")
+        self.assertIsNone(row["aimed_arrival_time"])
+        self.assertNotIn("track", row)
+        calls: list[str] = []
+
+        def fake(url: str, ua: str, timeout: float) -> bytes:
+            calls.append(url)
+            return json.dumps(raw).encode()
+
+        first = fetch_bus_trip("9990001", fetcher=fake)
+        second = fetch_bus_trip("9990001", fetcher=fake)
+        self.assertEqual(first, second)
+        self.assertEqual(calls, ["https://bustimes.org/api/trips/9990001/"])
 
 
 class PathsNormalizerTests(unittest.TestCase):

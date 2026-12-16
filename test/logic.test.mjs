@@ -633,7 +633,7 @@ test("PWA manifest, service worker precache, and home screen icons are complete"
   assert.equal(manifest.id, "/transport/");
   assert.equal(manifest.start_url, "/transport/");
   assert.equal(manifest.scope, "/transport/");
-  assert.equal(manifest.background_color, "#ffffff");
+  assert.equal(manifest.background_color, "#0a0a0a");
   assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 4);
 
   const purposes = new Set(manifest.icons.map((i) => i.purpose));
@@ -703,4 +703,132 @@ test("PWA manifest, service worker precache, and home screen icons are complete"
   if (workerOrigin) {
     assert.ok(indexHtml.includes(workerOrigin), `index.html CSP missing workerUrl ${workerOrigin}`);
   }
+});
+
+/* ------------------------------------------------------- path length / time */
+
+test("path length sums great-circle segments", () => {
+  // 0.01 degrees of latitude is about 1.112 km
+  const km = Geo.pathLengthKm([[51.0, 0.0], [51.01, 0.0], [51.02, 0.0]]);
+  assert.ok(km > 2.2 && km < 2.25, String(km));
+  assert.equal(Geo.pathLengthKm([]), 0);
+  assert.equal(Geo.pathLengthKm(null), 0);
+});
+
+test("path estimate walks footpaths and rides cycle routes", () => {
+  assert.deepEqual(TransportPaths.estimate("footpath", 2.5), { ride: false, minutes: 31 });
+  assert.deepEqual(TransportPaths.estimate("cycleway", 5), { ride: true, minutes: 21 });
+  assert.equal(TransportPaths.estimate("footpath", 0.001).minutes, 1);
+  assert.equal(TransportPaths.formatMiles(0.05), "55 yd");
+  assert.equal(TransportPaths.formatMiles(3.24), "2.01 mi");
+  assert.equal(TransportPaths.formatMinutes(45), "45 min");
+  assert.equal(TransportPaths.formatMinutes(125), "2 h 5 min");
+});
+
+test("distToSegment measures to the nearest point on the segment", () => {
+  assert.equal(Geo.distToSegment(5, 3, 0, 0, 10, 0), 3);
+  assert.equal(Geo.distToSegment(-4, 3, 0, 0, 10, 0), 5);
+  assert.equal(Geo.distToSegment(1, 1, 2, 2, 2, 2), Math.hypot(1, 1));
+});
+
+/* ------------------------------------------------------------- share links */
+
+const { TransportShare } = load("share.js");
+
+test("share links round-trip and carry only type, id and position", () => {
+  const url = TransportShare.build(
+    { kind: "place", id: "node/123,x", lat: 51.5074123, lon: -0.1278456 },
+    14.04,
+    "https://ambr3.github.io/transport/?a=1#old"
+  );
+  assert.equal(url, "https://ambr3.github.io/transport/?a=1#v=place,node%2F123%2Cx,51.50741,-0.12785,14");
+  const back = TransportShare.parse(url.slice(url.indexOf("#")));
+  assert.deepEqual(back, { kind: "place", id: "node/123,x", lat: 51.50741, lon: -0.12785, zoom: 14 });
+});
+
+test("share parser rejects malformed or out-of-range hashes", () => {
+  for (const bad of [
+    "", "#", "#v=", "#v=boat,1,51,0,10", "#v=bus,1,51,0", "#v=bus,,51,0,10",
+    "#v=bus,1,abc,0,10", "#v=bus,1,95,0,10", "#v=bus,1,51,200,10", "#v=bus,%E0%A4%A,51,0,10",
+    "#x=bus,1,51,0,10", "#v=bus,1,51,0,10&evil=1",
+  ]) {
+    assert.equal(TransportShare.parse(bad), null, bad);
+  }
+  assert.equal(TransportShare.parse("#v=bus,1,51,0,99").zoom, 18);
+  assert.equal(TransportShare.parse("#v=bus,1,51,0,-3").zoom, 3);
+  assert.equal(TransportShare.build({ kind: "nope", id: "1", lat: 1, lon: 1 }, 10, "x"), null);
+});
+
+/* ----------------------------------------------------- bus trip: next stops */
+
+test("bus trip stops unwrap past midnight and keep live times", () => {
+  const trip = TransportBoards.normalizeBusTrip({
+    headsign: "Leicester",
+    times: [
+      { name: "A", atco: "1", aimed_departure_time: "23:40", expected_departure_time: "23:45" },
+      { name: "B", atco: "2", aimed_arrival_time: "23:55", expected_arrival_time: null },
+      { name: "C", atco: "3", aimed_arrival_time: "00:10", aimed_departure_time: "00:12" },
+      { name: "skip", atco: "4" },
+    ],
+  });
+  assert.equal(trip.headsign, "Leicester");
+  assert.deepEqual(trip.stops.map((s) => s.when), [1425, 1435, 1450]);
+  assert.equal(trip.stops[0].live, true);
+  assert.equal(trip.stops[1].live, false);
+});
+
+test("upcomingStops lists only stops still ahead, in London time", () => {
+  const trip = TransportBoards.normalizeBusTrip({
+    times: [
+      { name: "Past", atco: "1", aimed_departure_time: "09:50" },
+      { name: "Soon", atco: "2", aimed_arrival_time: "10:03", expected_arrival_time: "10:05" },
+      { name: "Later", atco: "3", aimed_arrival_time: "10:20" },
+    ],
+  });
+  // 2026-07-01 10:00 in London (BST) is 09:00 UTC
+  const nowMs = Date.UTC(2026, 6, 1, 9, 0, 0);
+  const rows = TransportBoards.upcomingStops(trip, "2026-07-01", nowMs, 4);
+  assert.deepEqual(rows.map((r) => r.name), ["Soon", "Later"]);
+  assert.equal(rows[0].inMin, 5);
+  assert.equal(rows[0].time, "10:05");
+  assert.equal(rows[0].late, 2);
+  assert.equal(rows[1].live, false);
+  // A journey that began yesterday: 00:30 today is 24h30m after its service day began
+  const night = TransportBoards.normalizeBusTrip({ times: [{ name: "X", atco: "9", aimed_arrival_time: "00:45" }] });
+  const rows2 = TransportBoards.upcomingStops(night, "2026-06-30", Date.UTC(2026, 5, 30, 23, 30, 0), 4);
+  assert.equal(rows2.length, 0); // 00:45 on 30 June is long gone by 00:30 on 1 July
+});
+
+test("bustimes parser keeps trip id and journey date only when well formed", () => {
+  const { TransportFeeds } = load("feeds.js");
+  const base = {
+    id: 1, journey_id: 5, coordinates: [-2.2, 53.4], datetime: "2026-12-16T21:19:06+00:00",
+    destination: "Town", service: { line_name: "31" }, vehicle: { name: "Bus 1" },
+  };
+  const [good] = TransportFeeds.parseBustimesPayload([{ ...base, trip_id: 628432471, date: "2026-12-16" }], { nowMs: Date.parse("2026-12-16T21:19:30+00:00") });
+  assert.equal(good.fields.tripId, "628432471");
+  assert.equal(good.fields.journeyDate, "2026-12-16");
+  const [bad] = TransportFeeds.parseBustimesPayload([{ ...base, trip_id: "../x", date: "tomorrow" }], { nowMs: Date.parse("2026-12-16T21:19:30+00:00") });
+  assert.equal(bad.fields.tripId, null);
+  assert.equal(bad.fields.journeyDate, null);
+});
+
+test("bus trip keeps one day when live times step back a little, wraps past midnight", () => {
+  const { TransportBoards } = load("boards.js");
+  const trip = TransportBoards.normalizeBusTrip({ times: [
+    { name: "A", expected_arrival_time: "10:05", aimed_arrival_time: "10:00" },
+    { name: "B", expected_arrival_time: "10:04", aimed_arrival_time: "10:06" },
+  ] });
+  assert.equal(trip.stops[1].when, 10 * 60 + 4);
+  const night = TransportBoards.normalizeBusTrip({ times: [
+    { name: "A", aimed_arrival_time: "23:50" },
+    { name: "B", aimed_arrival_time: "00:10" },
+  ] });
+  assert.equal(night.stops[1].when, 24 * 60 + 10);
+});
+
+test("share links reject empty numbers and prototype kinds", () => {
+  const { TransportShare } = load("share.js");
+  assert.equal(TransportShare.parse("#v=plane,abc,,,"), null);
+  assert.equal(TransportShare.parse("#v=constructor,abc,51.5,-0.1,12"), null);
 });

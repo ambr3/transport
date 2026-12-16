@@ -393,6 +393,19 @@
   background: var(--tile);
 }
 
+.map-ctrl-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.map-ctrl-btn--locate[aria-pressed="true"] {
+  color: #2563eb;
+}
+
+.map-ctrl-btn--locate.is-busy {
+  opacity: 0.55;
+}
+
 /* ----------------------------------------------------------------- footer */
 
 .map-footer {
@@ -449,7 +462,7 @@
 }
 
 .vehicle-card[data-size="half"] { max-height: 52dvh; }
-.vehicle-card[data-size="full"] { max-height: 78dvh; }
+.vehicle-card[data-size="full"] { max-height: min(78dvh, calc(100dvh - 150px)); }
 
 .vehicle-card[data-mode="plane"] { --c: var(--mode-plane); border-left-color: var(--glass-border); }
 .vehicle-card[data-mode="bus"] { --c: var(--mode-bus); border-left-color: var(--glass-border); }
@@ -813,8 +826,12 @@
   align-items: center;
   justify-content: center;
   gap: 18px;
-  background: var(--bg);
-  color: var(--text);
+  /* Always dark, so Light mode never starts with a bright flash. */
+  --bg: #0a0a0a;
+  --text: #f2f2f2;
+  --tile-border: rgba(255, 255, 255, 0.14);
+  background: #0a0a0a;
+  color: #f2f2f2;
 }
 
 .splash::before {
@@ -1057,6 +1074,23 @@
   }
 }
 
+/* Keep the zoom buttons and top bar clear of an open card. */
+@media (max-width: 779px) {
+  .app-shell:has(.vehicle-card:not([hidden])) .map-controls {
+    display: none;
+  }
+}
+
+@media (min-width: 780px) {
+  .app-shell:has(.vehicle-card:not([hidden])) .map-controls {
+    right: 400px;
+  }
+
+  .app-shell:has(.vehicle-card:not([hidden])) .hud-top {
+    max-width: calc(100vw - 372px - 52px);
+  }
+}
+
 /* -------------------------------------------------------------- motion */
 
 @media (prefers-reduced-motion: no-preference) {
@@ -1169,4 +1203,75 @@
   .btn {
     transition: none;
   }
+}
+
+/* -------------------------------------------------------- next stops list */
+
+.card-stops {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 1px solid var(--tile-border);
+  border-radius: 14px;
+  background: var(--tile);
+}
+
+.card-stops-title {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.card-stops-btn {
+  width: 100%;
+}
+
+.card-stops-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.card-stop {
+  display: grid;
+  grid-template-columns: 1fr auto auto;
+  gap: 10px;
+  align-items: baseline;
+  padding: 7px 0;
+  border-top: 1px solid var(--tile-border);
+  font-size: 14px;
+}
+
+.card-stop:first-child {
+  border-top: 0;
+}
+
+.card-stop-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-stop-clock,
+.card-stop-time {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-dim);
+}
+
+.card-stop-time {
+  min-width: 64px;
+  text-align: right;
+  font-weight: 700;
+  color: inherit;
+}
+
+.card-stops-note {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.card-stops-note:empty {
+  display: none;
 }

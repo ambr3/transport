@@ -844,6 +844,7 @@ html[data-theme="dark"] .map-tiles {
 .vehicle-card[data-mode="bus"] { border-left-color: var(--mode-bus); }
 .vehicle-card[data-mode="train"] { border-left-color: var(--mode-train); }
 .vehicle-card[data-mode="places"] { border-left-color: var(--mode-places); }
+.vehicle-card[data-mode="paths"] { border-left-color: var(--mode-paths); }
 
 @media (min-width: 780px) {
   .vehicle-card {
@@ -887,6 +888,7 @@ html[data-theme="dark"] .map-tiles {
 .card-mode-badge--bus { background: var(--mode-bus); }
 .card-mode-badge--train { background: var(--mode-train); }
 .card-mode-badge--places { background: var(--mode-places); }
+.card-mode-badge--paths { background: var(--mode-paths); }
 
 .card-titles {
   min-width: 0;
@@ -1148,7 +1150,7 @@ html[data-theme="dark"] .map-tiles {
 .gate-card {
   width: min(400px, 100%);
   max-height: min(92dvh, 720px);
-  overflow: hidden;
+  overflow-y: auto;
   background: var(--surface);
   border: 1px solid var(--border-strong);
   border-radius: 16px;

@@ -5,7 +5,8 @@
  *   - Opens directly on the UK OpenStreetMap view via local 127.0.0.1 tile cache.
  *   - All transport modes (Plane, Bus, Train, All) start OFF so zero vehicle
  *     requests fire until the user enables a mode.
- *   - Never requests GPS; place navigation uses typed search only.
+ *   - GPS only when the user taps the location button; the fix stays in memory,
+ *     is drawn as a dot, and is never sent or stored. Place lookup is typed search.
  *   - All DOM nodes are built via createElement/textContent (no innerHTML).
  */
 (function () {
@@ -36,6 +37,9 @@
     placeFeatures: [],
     placeError: null,
     selectedPlaceId: null,
+    selectedPath: null,
+    pendingShare: null,
+    stopsEnabled: false,
     vehicles: [],
     sources: {},
     meta: null,
@@ -101,7 +105,7 @@
   function formatHeading(deg) {
     if (typeof deg !== "number" || !Number.isFinite(deg)) return "—";
     var dirs = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
-    var idx = Math.round(((deg % 360) / 45)) % 8;
+    var idx = Math.round((((deg % 360) + 360) % 360) / 45) % 8;
     return Math.round(deg) + "° (" + dirs[idx] + ")";
   }
 
@@ -199,7 +203,9 @@
 
     if (state.offline) {
       pill.classList.add("is-bad");
-      pill.textContent = "Offline — live updates paused; cached map tiles only.";
+      pill.textContent = IS_REMOTE
+        ? "Offline — live updates paused."
+        : "Offline — live updates paused; cached map tiles only.";
       return;
     }
 
@@ -294,7 +300,6 @@
 
   function renderModeButtons() {
     var allOn = window.TransportSearch.isAllActive(state.modes);
-    var anyVehicle = window.TransportSearch.activeModesList(state.modes).length > 0;
     document.querySelectorAll(".dock-btn[data-layer]").forEach(function (btn) {
       var layer = btn.getAttribute("data-layer");
       if (layer === "places") btn.setAttribute("aria-pressed", String(!!state.places));
@@ -456,6 +461,7 @@
     renderPathsLegend();
     if (!state.paths) {
       abortPathsFetch();
+      if (state.selectedPath) selectPath(null);
       state.pathFeatures = [];
       state.pathError = null;
       if (map) map.setPaths([]);
@@ -554,6 +560,7 @@
       padMaxArea: 0.07,
       loaded: null,
       pending: false,
+      failures: 0,
       isOn: function () { return state.paths; },
       lib: function () { return window.TransportPaths; },
       getCtl: function () { return pathsFetch; },
@@ -570,12 +577,12 @@
         if (map) map.setPaths(features);
       },
       fail: function (msg) { state.pathError = msg; },
-      retry: function () {
+      retry: function (delay) {
         window.clearTimeout(pathsTimer);
         pathsTimer = window.setTimeout(function () {
           pathsTimer = null;
           fetchPaths();
-        }, 4000);
+        }, delay);
       },
       later: function () { schedulePathsFetch(false); }
     },
@@ -586,6 +593,7 @@
       padMaxArea: 0,
       loaded: null,
       pending: false,
+      failures: 0,
       isOn: function () { return state.places; },
       lib: function () { return window.TransportPlaces; },
       getCtl: function () { return placesFetch; },
@@ -602,12 +610,12 @@
         if (map) map.setPlaces(features);
       },
       fail: function (msg) { state.placeError = msg; },
-      retry: function () {
+      retry: function (delay) {
         window.clearTimeout(placesTimer);
         placesTimer = window.setTimeout(function () {
           placesTimer = null;
           fetchPlaces();
-        }, 4000);
+        }, delay);
       },
       later: function () { schedulePlacesFetch(false); }
     }
@@ -673,8 +681,13 @@
     renderStatus();
     var headers = {};
     if (IS_REMOTE && state.passphrase) headers["X-Access-Key"] = state.passphrase;
+    var timedOut = false;
+    var timer = controller
+      ? window.setTimeout(function () { timedOut = true; controller.abort(); }, 45000)
+      : null;
 
     function finish() {
+      window.clearTimeout(timer);
       if (cfg.getCtl() === token) cfg.setCtl(null);
       cfg.setLoading(false);
     }
@@ -689,7 +702,9 @@
     }).then(function (resp) {
       if (!resp.ok) {
         return resp.json().catch(function () { return {}; }).then(function (body) {
-          throw new Error((body && body.error) || ("HTTP " + resp.status));
+          var err = new Error((body && body.error) || ("HTTP " + resp.status));
+          err.status = resp.status;
+          throw err;
         });
       }
       return resp.json();
@@ -697,22 +712,39 @@
       if (cfg.getCtl() !== token) return; // layer switched off or reset meanwhile
       finish();
       if (!cfg.isOn() || state.locked) return;
+      // The map may have zoomed out while this was loading.
+      if (!lib.canFetch(map.getView().zoom, map.getBbox())) {
+        cfg.tooFar();
+        cfg.loaded = null;
+        renderStatus();
+        return;
+      }
       cfg.apply(lib.normalizeFeatures(raw));
       cfg.loaded = want;
+      cfg.failures = 0;
       renderStatus();
+      var share = state.pendingShare;
+      var covers = !!share && bboxCovers(want, { south: share.lat, north: share.lat, west: share.lon, east: share.lon });
+      resolvePendingShare(cfg === overlays.paths ? "paths" : "places", cfg.pending || !covers);
       if (cfg.pending) {
         cfg.pending = false;
         cfg.later();
       }
     }).catch(function (err) {
-      if (err && err.name === "AbortError") return;
+      if (err && err.name === "AbortError" && !timedOut) return;
       if (cfg.getCtl() !== token) return;
       finish();
       if (!cfg.isOn() || state.locked) return;
       cfg.loaded = null;
-      cfg.fail(err && err.message ? err.message : cfg.label + " failed");
+      cfg.failures += 1;
+      cfg.fail(timedOut ? cfg.label + " took too long" : (err && err.message ? err.message : cfg.label + " failed"));
       renderStatus();
-      if (!state.offline) cfg.retry();
+      // Retry with growing gaps; give up on client errors (bad request, auth) and after 5 tries.
+      var status = err && err.status;
+      var permanent = status && status >= 400 && status < 500 && status !== 429;
+      if (!state.offline && !permanent && cfg.failures < 5) {
+        cfg.retry(Math.min(60000, 4000 * Math.pow(2, cfg.failures - 1)));
+      }
     });
   }
 
@@ -734,7 +766,7 @@
       state.fetchedAt = null;
       state.paused = false;
       state.loading = false;
-      selectVehicle(null);
+      if (state.selectedId) selectVehicle(null);
       if (map) map.setVehicles([]);
       renderStatus();
       return;
@@ -764,6 +796,7 @@
   function abortPathsFetch() {
     overlays.paths.loaded = null;
     overlays.paths.pending = false;
+    overlays.paths.failures = 0;
     state.pathsLoading = false;
     if (pathsFetch && pathsFetch.abort) {
       try { pathsFetch.abort(); } catch (err) { /* ignore */ }
@@ -776,6 +809,7 @@
   function abortPlacesFetch() {
     overlays.places.loaded = null;
     overlays.places.pending = false;
+    overlays.places.failures = 0;
     state.placesLoading = false;
     if (placesFetch && placesFetch.abort) {
       try { placesFetch.abort(); } catch (err) { /* ignore */ }
@@ -933,6 +967,7 @@
     }
     noteProxyReachable();
     renderStatus();
+    resolvePendingShare("vehicles");
   }
 
   function fetchWorkerFeed(mode, path, parser, sourceName, ttlMs, forceRefresh, signal) {
@@ -1421,6 +1456,7 @@
     if (!v) {
       card.hidden = true;
       card.removeAttribute("data-mode");
+      renderCardStops(null);
       return;
     }
 
@@ -1504,10 +1540,108 @@
       followBtn.textContent = state.followSelected ? "Following" : "Follow";
     }
 
+    renderCardStops(v);
     card.hidden = false;
   }
 
+  /** Close whatever card is open (vehicle, place or path) and clear its selection. */
+  function closeCard() {
+    selectPlace(null);
+    selectPath(null);
+    selectVehicle(null);
+  }
+
+  function clearSelectedPath() {
+    state.selectedPath = null;
+    if (map) map.setSelectedPath(null);
+  }
+
+  // ----------------------------------------------------- bus next stops
+
+  // Only fetched after the user taps "Show next stops" (it names the bus trip
+  // to the helper). After that, stops for any bus card load for this visit.
+  var tripCache = {};
+  var tripOrder = [];
+  var TRIP_REFRESH_MS = 60000;
+
+  function loadTripStops(v) {
+    var id = v.fields.tripId;
+    var url = boardApiUrl("/api/bus-trip/" + encodeURIComponent(id));
+    if (!url) return;
+    var entry = tripCache[id];
+    if (!entry) {
+      entry = tripCache[id] = { ts: 0, trip: null, error: null, loading: false };
+      tripOrder.push(id);
+      while (tripOrder.length > 20) delete tripCache[tripOrder.shift()];
+    }
+    entry.loading = true;
+    fetchJson(url, { headers: authHeaders() }).then(function (raw) {
+      entry.trip = window.TransportBoards.normalizeBusTrip(raw);
+      entry.error = null;
+    }).catch(function (err) {
+      entry.error = err && err.message ? err.message : "Stops unavailable";
+    }).then(function () {
+      entry.loading = false;
+      entry.ts = Date.now();
+      var sel = findSelectedVehicle();
+      if (sel && sel.fields && sel.fields.tripId === id) renderCardStops(sel);
+    });
+  }
+
+  function renderCardStops(v) {
+    var box = $("card-stops");
+    if (!box) return;
+    var id = v && v.type === "bus" && v.fields ? v.fields.tripId : null;
+    if (!id) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    var btn = $("btn-load-stops");
+    var list = $("card-stops-list");
+    var note = $("card-stops-note");
+    list.replaceChildren();
+    note.textContent = "";
+    if (!state.stopsEnabled) {
+      btn.hidden = false;
+      return;
+    }
+    btn.hidden = true;
+    var entry = tripCache[id];
+    if (!entry || (!entry.loading && Date.now() - entry.ts > TRIP_REFRESH_MS)) {
+      loadTripStops(v);
+      entry = tripCache[id];
+    }
+    if (entry && entry.trip) {
+      var rows = window.TransportBoards.upcomingStops(entry.trip, v.fields.journeyDate, Date.now(), 4);
+      for (var i = 0; i < rows.length; i++) {
+        var li = document.createElement("li");
+        li.className = "card-stop";
+        var name = document.createElement("span");
+        name.className = "card-stop-name";
+        name.textContent = rows[i].name;
+        var when = document.createElement("span");
+        when.className = "card-stop-time";
+        when.textContent = rows[i].inMin <= 0 ? "due" : "in " + rows[i].inMin + " min";
+        var clock = document.createElement("span");
+        clock.className = "card-stop-clock";
+        clock.textContent = rows[i].time + (rows[i].live ? "" : " sched.");
+        li.appendChild(name);
+        li.appendChild(clock);
+        li.appendChild(when);
+        list.appendChild(li);
+      }
+      if (!rows.length) note.textContent = "No more stops on this trip.";
+      else note.textContent = "From bustimes.org. Times can change.";
+    } else if (entry && entry.error) {
+      note.textContent = "Stops unavailable (" + entry.error + ").";
+    } else {
+      note.textContent = "Loading stops…";
+    }
+  }
+
   function selectVehicle(v) {
+    clearSelectedPath();
     state.selectedId = v ? v.id : null;
     if (!v) state.followSelected = false;
     if (v) {
@@ -1529,6 +1663,7 @@
       }
       return;
     }
+    clearSelectedPath();
     state.selectedId = null;
     state.followSelected = false;
     state.selectedPlaceId = place.id;
@@ -1537,6 +1672,238 @@
       map.setSelectedPlaceId(place.id);
     }
     renderPlaceCard(place);
+  }
+
+  function selectPath(f) {
+    if (!f) {
+      var card = $("vehicle-card");
+      var wasPath = !!state.selectedPath;
+      clearSelectedPath();
+      if (wasPath && card) {
+        card.hidden = true;
+        card.removeAttribute("data-mode");
+      }
+      return;
+    }
+    state.selectedId = null;
+    state.followSelected = false;
+    state.selectedPlaceId = null;
+    state.selectedPath = f;
+    if (map) {
+      map.setSelectedId(null);
+      map.setSelectedPlaceId(null);
+      map.setSelectedPath(f);
+    }
+    renderPathCard(f);
+  }
+
+  // ---------------------------------------------------------- my location
+
+  // One position fix per tap. Kept in memory only to draw the dot: never sent,
+  // never stored, no watch loop.
+  var locating = false;
+
+  function locateMe() {
+    var btn = $("btn-locate");
+    if (!map || locating) return;
+    if (!window.isSecureContext || !navigator.geolocation) {
+      toast("This browser cannot share your location with the map");
+      return;
+    }
+    locating = true;
+    if (btn) btn.classList.add("is-busy");
+    navigator.geolocation.getCurrentPosition(
+      function (pos) {
+        locating = false;
+        if (btn) {
+          btn.classList.remove("is-busy");
+          btn.setAttribute("aria-pressed", "true");
+        }
+        var c = pos.coords;
+        map.setUserLocation({ lat: c.latitude, lon: c.longitude, accuracy: c.accuracy });
+        // The map moves to you, but this position is not written to storage.
+        map.setRememberHold(true);
+        map.flyTo(c.latitude, c.longitude, Math.max(map.getView().zoom, 15));
+      },
+      function (err) {
+        locating = false;
+        if (btn) btn.classList.remove("is-busy");
+        toast(err && err.code === 1
+          ? "Location is blocked. Allow it in your browser settings to use this button."
+          : "Could not find your location");
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 }
+    );
+  }
+
+  // ------------------------------------------------------------ share links
+
+  var sharePendingTimer = null;
+
+  function currentShareTarget() {
+    if (state.selectedPath) {
+      var mid = pathMidpoint(state.selectedPath);
+      return { kind: "path", id: state.selectedPath.id, lat: mid.lat, lon: mid.lon };
+    }
+    if (state.selectedPlaceId) {
+      for (var i = 0; i < state.placeFeatures.length; i++) {
+        var pl = state.placeFeatures[i];
+        if (pl.id === state.selectedPlaceId) return { kind: "place", id: pl.id, lat: pl.lat, lon: pl.lon };
+      }
+      return null;
+    }
+    var v = findSelectedVehicle();
+    if (v) return { kind: v.type, id: v.id, lat: v.lat, lon: v.lon };
+    return null;
+  }
+
+  function shareSelected() {
+    var target = currentShareTarget();
+    var url = target && window.TransportShare.build(
+      target,
+      map ? Math.max(map.getView().zoom, 13) : 14,
+      window.location.origin + window.location.pathname
+    );
+    if (!url) {
+      toast("Nothing to share yet");
+      return;
+    }
+    if (typeof navigator.share === "function") {
+      navigator.share({ title: $("card-title").textContent || "Seclusa Transport", url: url })
+        .catch(function () { /* cancelled */ });
+      return;
+    }
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard.writeText(url).then(
+        function () { toast(IS_REMOTE ? "Link copied" : "Link copied (opens on this computer only)"); },
+        function () { toast("Could not copy the link"); }
+      );
+      return;
+    }
+    toast("This browser cannot share links");
+  }
+
+  function endPendingShare(message) {
+    window.clearTimeout(sharePendingTimer);
+    sharePendingTimer = null;
+    state.pendingShare = null;
+    if (message) toast(message);
+  }
+
+  /** Select the shared item once the layer has loaded. `layer`: vehicles | places | paths. */
+  function resolvePendingShare(layer, quiet) {
+    var t = state.pendingShare;
+    if (!t) return;
+    var isVehicle = t.kind === "plane" || t.kind === "bus" || t.kind === "train";
+    var i;
+    if (layer === "places" && t.kind === "place") {
+      for (i = 0; i < state.placeFeatures.length; i++) {
+        if (state.placeFeatures[i].id === t.id) {
+          endPendingShare();
+          selectPlace(state.placeFeatures[i]);
+          return;
+        }
+      }
+      if (!quiet) endPendingShare("That place is not in the map data any more");
+    } else if (layer === "paths" && t.kind === "path") {
+      for (i = 0; i < state.pathFeatures.length; i++) {
+        if (state.pathFeatures[i].id === t.id) {
+          endPendingShare();
+          selectPath(state.pathFeatures[i]);
+          return;
+        }
+      }
+      if (!quiet) endPendingShare("That path is not in the map data any more");
+    } else if (layer === "vehicles" && isVehicle) {
+      for (i = 0; i < state.vehicles.length; i++) {
+        if (state.vehicles[i].id === t.id && state.vehicles[i].type === t.kind) {
+          endPendingShare();
+          selectVehicle(state.vehicles[i]);
+          return;
+        }
+      }
+      // The first reply can belong to the old view; give it one more poll.
+      t.misses = (t.misses || 0) + 1;
+      if (t.misses >= 2) endPendingShare("That vehicle is no longer in view");
+    }
+  }
+
+  function applyShareHash() {
+    var t = window.TransportShare.parse(window.location.hash);
+    if (!t || !map || state.locked) return;
+    // Clear the hash so a reload does not repeat it.
+    try {
+      window.history.replaceState(null, "", window.location.pathname + window.location.search);
+    } catch (err) { /* ignore */ }
+    endPendingShare();
+    selectVehicle(null);
+    var minZoom = t.kind === "plane" ? 6 : 13;
+    map.flyTo(t.lat, t.lon, Math.max(t.zoom, minZoom), true);
+    state.pendingShare = t;
+    sharePendingTimer = window.setTimeout(function () {
+      if (state.pendingShare) endPendingShare("Could not find the shared item");
+    }, 25000);
+    if (t.kind === "place") {
+      if (!state.places) setPlacesEnabled(true); else { fetchPlaces(); resolvePendingShare("places", true); }
+    } else if (t.kind === "path") {
+      if (!state.paths) setPathsEnabled(true); else { fetchPaths(); resolvePendingShare("paths", true); }
+    } else if (window.TransportSearch.activeModesList(state.modes).indexOf(t.kind) < 0) {
+      setModes(window.TransportSearch.toggleMode(state.modes, t.kind));
+    } else {
+      fetchVehicles(true);
+    }
+  }
+
+  function pathMidpoint(f) {
+    var c = f.coords[Math.floor(f.coords.length / 2)];
+    return { lat: c[0], lon: c[1] };
+  }
+
+  function renderPathCard(f) {
+    var card = $("vehicle-card");
+    if (!card || !f) return;
+    card.setAttribute("data-mode", "paths");
+    var Paths = window.TransportPaths;
+    var kindLabel = (Paths && Paths.KIND_LABELS[f.kind]) || "Path";
+
+    var badge = $("card-mode-badge");
+    badge.textContent = "Path";
+    badge.className = "card-mode-badge card-mode-badge--paths";
+
+    $("card-title").textContent = f.name || kindLabel;
+    var sub = $("card-subtitle");
+    sub.textContent = f.name ? kindLabel : "";
+    sub.hidden = !f.name;
+
+    var notice = $("card-notice");
+    notice.textContent = "Estimate only: walking 3 mph, cycling 9 mph. OpenStreetMap tags may be wrong or out of date.";
+    notice.hidden = false;
+
+    var km = window.Geo.pathLengthKm(f.coords);
+    var est = Paths.estimate(f.kind, km);
+    var dl = $("card-fields");
+    while (dl.firstChild) dl.removeChild(dl.firstChild);
+    addField(dl, "Length", Paths.formatMiles(km));
+    addField(dl, est.ride ? "Ride time" : "Walk time", "about " + Paths.formatMinutes(est.minutes));
+    addField(dl, "Type", kindLabel);
+    addField(dl, "Network", f.network);
+
+    var mid = pathMidpoint(f);
+    $("card-coords").textContent =
+      (Math.round(mid.lat * 10000) / 10000) + ", " + (Math.round(mid.lon * 10000) / 10000);
+    $("card-updated").textContent = "OSM";
+    $("card-source").textContent = "OpenStreetMap";
+    var credit = $("card-credit");
+    if (credit) {
+      credit.replaceChildren();
+      credit.appendChild(creditLink("https://www.openstreetmap.org/copyright", "© OpenStreetMap contributors"));
+    }
+
+    var followBtn = $("btn-follow");
+    if (followBtn) followBtn.hidden = true;
+
+    renderCardStops(null);
+    card.hidden = false;
   }
 
   function renderPlaceCard(place) {
@@ -1581,6 +1948,7 @@
     var followBtn = $("btn-follow");
     if (followBtn) followBtn.hidden = true;
 
+    renderCardStops(null);
     card.hidden = false;
   }
 
@@ -2098,6 +2466,7 @@
     if (id === "sheet-theme" && window.Theme && window.Theme.paintModeChrome) {
       window.Theme.paintModeChrome();
     }
+    state.sheetReturnFocus = document.activeElement;
     var closeBtn = sheet.querySelector(".sheet-close");
     if (closeBtn) closeBtn.focus();
   }
@@ -2112,6 +2481,33 @@
       : (state.openSheetId === "sheet-sources" ? $("btn-sources") : null);
     if (trigger) trigger.setAttribute("aria-expanded", "false");
     state.openSheetId = null;
+    var back = state.sheetReturnFocus || trigger;
+    state.sheetReturnFocus = null;
+    // The menu items are hidden once the menu closes, so fall back to the Menu button.
+    if (!back || back.offsetParent === null) back = $("btn-menu");
+    if (back && typeof back.focus === "function") back.focus();
+  }
+
+  /** Keep Tab inside the open sheet. */
+  function trapSheetFocus(ev) {
+    if (ev.key !== "Tab" || !state.openSheetId) return;
+    var sheet = $(state.openSheetId);
+    if (!sheet) return;
+    var items = sheet.querySelectorAll("button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex='-1'])");
+    var list = Array.prototype.filter.call(items, function (el) { return !el.hidden && el.offsetParent !== null; });
+    if (!list.length) return;
+    var first = list[0];
+    var last = list[list.length - 1];
+    if (!sheet.contains(document.activeElement)) {
+      ev.preventDefault();
+      first.focus();
+    } else if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
   }
 
   function authHeaders() {
@@ -2130,14 +2526,22 @@
 
   function fetchJson(url, opts) {
     var o = opts || {};
+    // Give up on a stalled request so the UI never waits forever.
+    var signal = o.signal;
+    var timer = null;
+    if (!signal && typeof AbortController === "function") {
+      var ctl = new AbortController();
+      signal = ctl.signal;
+      timer = window.setTimeout(function () { ctl.abort(); }, 40000);
+    }
     return window.fetch(url, {
       method: "GET",
       cache: "no-store",
       credentials: IS_REMOTE ? "omit" : "same-origin",
       referrerPolicy: "no-referrer",
       headers: o.headers || {},
-      signal: o.signal
-    }).then(function (resp) {
+      signal: signal
+    }).finally(function () { window.clearTimeout(timer); }).then(function (resp) {
       if (!resp.ok) {
         return resp.json().catch(function () { return {}; }).then(function (body) {
           var err = new Error((body && body.error) || ("HTTP " + resp.status));
@@ -2698,6 +3102,9 @@
     if (map) map.setTilesEnabled(true);
     renderModeButtons();
     renderStatus();
+    if (state.paths) schedulePathsFetch(true);
+    if (state.places) schedulePlacesFetch(true);
+    applyShareHash();
   }
 
   function lockApp(reasonMessage) {
@@ -2877,6 +3284,13 @@
         if (place) selectVehicle(null);
         selectPlace(place);
       },
+      onSelectPath: function (f) {
+        if (f) {
+          selectVehicle(null);
+          selectPlace(null);
+        }
+        selectPath(f);
+      },
       onTileStatus: function (info) {
         state.tileFailedCount = info.failed;
       }
@@ -2913,6 +3327,8 @@
       if (window.TransportSearch.activeModesList(state.modes).length > 0) {
         fetchVehicles(true);
       }
+      overlays.paths.loaded = null;
+      overlays.places.loaded = null;
       if (state.paths) schedulePathsFetch(true);
       if (state.places) schedulePlacesFetch(true);
       toast("Refreshed");
@@ -2941,7 +3357,7 @@
     });
 
     // Vehicle card actions
-    $("btn-card-close").addEventListener("click", function () { selectVehicle(null); });
+    $("btn-card-close").addEventListener("click", closeCard);
     $("btn-follow").addEventListener("click", function () {
       var v = findSelectedVehicle();
       if (!v) return;
@@ -2951,9 +3367,30 @@
       }
       renderVehicleCard(v);
     });
+    $("btn-share").addEventListener("click", shareSelected);
+    $("btn-load-stops").addEventListener("click", function () {
+      state.stopsEnabled = true;
+      renderCardStops(findSelectedVehicle());
+    });
+    $("btn-locate").addEventListener("click", locateMe);
+    window.addEventListener("hashchange", applyShareHash);
     $("btn-recentre").addEventListener("click", function () {
+      if (state.selectedPath) {
+        var mid = pathMidpoint(state.selectedPath);
+        map.flyTo(mid.lat, mid.lon, Math.max(map.getView().zoom, 15));
+        return;
+      }
       var v = findSelectedVehicle();
-      if (!v) return;
+      if (!v) {
+        for (var pi = 0; pi < state.placeFeatures.length; pi++) {
+          var pl = state.placeFeatures[pi];
+          if (pl.id === state.selectedPlaceId) {
+            map.flyTo(pl.lat, pl.lon, Math.max(map.getView().zoom, 16));
+            break;
+          }
+        }
+        return;
+      }
       map.flyTo(v.lat, v.lon, Math.max(map.getView().zoom, v.type === "bus" ? 13 : 9));
     });
 
@@ -3082,6 +3519,8 @@
       closeSearchDropdown();
       closeSheets();
       if (map) {
+        map.setUserLocation(null);
+        map.setRememberHold(true);
         map.flyTo(window.Geo.UK_VIEW.lat, window.Geo.UK_VIEW.lon, window.Geo.UK_VIEW.zoom);
       }
       if (IS_REMOTE) {
@@ -3090,15 +3529,19 @@
       toast("Local data cleared");
     });
 
-    // Global Escape closes sheet, HUD popover, or vehicle card
+    document.addEventListener("keydown", trapSheetFocus);
+
+    // Global Escape closes sheet, HUD popover, or the open card
     document.addEventListener("keydown", function (ev) {
       if (ev.key !== "Escape") return;
       if (state.openSheetId) {
         closeSheets();
       } else if (($("menu-card") && !$("menu-card").hidden)) {
         closeHudPopovers();
-      } else if (state.selectedId) {
-        selectVehicle(null);
+      } else if (document.activeElement && document.activeElement.id === "search-input") {
+        // Escape in the search box only closes the dropdown.
+      } else if (state.selectedId || state.selectedPlaceId || state.selectedPath) {
+        closeCard();
       }
     });
 
@@ -3165,8 +3608,8 @@
               unlockApp(savedPass);
               return;
             }
-            window.Store.clearPassphrase();
             if (resp.status === 401) {
+              window.Store.clearPassphrase();
               showGate("Passphrase expired or changed — enter it again.");
               return;
             }
@@ -3183,6 +3626,7 @@
     } else {
       renderModeButtons();
       renderStatus();
+      applyShareHash();
     }
 
     // Capture install prompt even while the gate is up (Chrome engagement rules).

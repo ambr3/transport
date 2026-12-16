@@ -79,7 +79,7 @@ class TileCacheProxy:
         self.timeout = float(timeout)
         self.offline_only = bool(offline_only)
         self._fetcher = fetcher or _default_fetcher
-        self._sem = threading.Semaphore(4)
+        self._sem = threading.Semaphore(2)
         self._inflight_lock = threading.Lock()
         self._tile_locks: dict[tuple[int, int, int], threading.Lock] = {}
         self._writes_since_prune = 0

@@ -3,7 +3,7 @@
  *
  * Mirrors proxy/providers/adsb.py and proxy/providers/railinfo.py so markers,
  * vehicle cards, and search behave identically locally and on GitHub Pages, plus
- * adds a bustimes.org JSON parser for browser-direct UK bus positions.
+ * adds a parser for the bustimes.org bus positions the Worker passes on.
  *
  * Zero DOM dependencies so `node --test` can exercise every parser directly.
  */
@@ -422,6 +422,8 @@
           destination: destination || null,
           origin: null,
           nextStop: null,
+          tripId: item.trip_id != null && /^[0-9]{1,12}$/.test(String(item.trip_id)) ? String(item.trip_id) : null,
+          journeyDate: /^\d{4}-\d{2}-\d{2}$/.test(String(item.date || "")) ? String(item.date) : null,
           operator: vehicleName || null,
           direction: null,
           vehicleRef: veh.reg || (item.journey_id != null ? String(item.journey_id) : null),

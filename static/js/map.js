@@ -20,9 +20,14 @@
     var vehicleCanvas = opts.vehicleCanvas;
     var onViewChange = typeof opts.onViewChange === "function" ? opts.onViewChange : function () {};
     var onViewRemember = typeof opts.onViewRemember === "function" ? opts.onViewRemember : function () {};
-    var onUserGesture = typeof opts.onUserGesture === "function" ? opts.onUserGesture : function () {};
+    var onUserGestureCb = typeof opts.onUserGesture === "function" ? opts.onUserGesture : function () {};
+    function onUserGesture() {
+      rememberHold = false;
+      onUserGestureCb();
+    }
     var onSelectVehicle = typeof opts.onSelectVehicle === "function" ? opts.onSelectVehicle : function () {};
     var onSelectPlace = typeof opts.onSelectPlace === "function" ? opts.onSelectPlace : function () {};
+    var onSelectPath = typeof opts.onSelectPath === "function" ? opts.onSelectPath : function () {};
     var onTileStatus = typeof opts.onTileStatus === "function" ? opts.onTileStatus : function () {};
     var tileUrlTemplate =
       typeof opts.tileUrlTemplate === "string" && opts.tileUrlTemplate
@@ -50,6 +55,8 @@
     var placeFeatures = [];
     var selectedId = null;
     var selectedPlaceId = null;
+    var selectedPath = null;
+    var userLocation = null;
     var hoveredId = null;
     var hoveredPlaceId = null;
     var hoveredCluster = null;
@@ -120,7 +127,7 @@
 
     function notifyViewChanged(immediate) {
       var emit = function () {
-        onViewRemember(getView());
+        if (!rememberHold) onViewRemember(getView());
         onViewChange(getView(), getBbox());
       };
       if (immediate) {
@@ -263,6 +270,8 @@
     // Soft drop shadow under markers; switched off for very dense maps (cost).
     var softShadows = true;
     var interactUntil = 0;
+    // While true the view is not written to storage (set after "show my location").
+    var rememberHold = false;
     var wheelTimer = 0;
 
     function shadowOn(ctx) {
@@ -606,32 +615,66 @@
       return "#94a3b8";
     }
 
+    function tracePath(f) {
+      vehCtx.beginPath();
+      for (var j = 0; j < f.coords.length; j++) {
+        var pt = f.coords[j];
+        var scr = Geo.latLonToScreen(pt[0], pt[1], view, width, height);
+        if (j === 0) vehCtx.moveTo(scr.x, scr.y);
+        else vehCtx.lineTo(scr.x, scr.y);
+      }
+      vehCtx.lineJoin = "round";
+      vehCtx.lineCap = "round";
+    }
+
     function drawPaths() {
-      if (!pathFeatures.length) return;
+      if (!pathFeatures.length && !selectedPath) return;
       for (var i = 0; i < pathFeatures.length; i++) {
         var f = pathFeatures[i];
         if (!f || !Array.isArray(f.coords) || f.coords.length < 2) continue;
-        var thick = f.kind === "cycle_route" ? 3.2 : 2.2;
-        vehCtx.beginPath();
-        var started = false;
-        for (var j = 0; j < f.coords.length; j++) {
-          var pt = f.coords[j];
-          var scr = Geo.latLonToScreen(pt[0], pt[1], view, width, height);
-          if (!started) {
-            vehCtx.moveTo(scr.x, scr.y);
-            started = true;
-          } else {
-            vehCtx.lineTo(scr.x, scr.y);
-          }
-        }
+        tracePath(f);
         vehCtx.strokeStyle = pathStroke(f.kind);
-        vehCtx.lineWidth = thick;
-        vehCtx.lineJoin = "round";
-        vehCtx.lineCap = "round";
+        vehCtx.lineWidth = f.kind === "cycle_route" ? 3.2 : 2.2;
         vehCtx.globalAlpha = 0.88;
         vehCtx.stroke();
         vehCtx.globalAlpha = 1;
       }
+      if (selectedPath && Array.isArray(selectedPath.coords) && selectedPath.coords.length >= 2) {
+        tracePath(selectedPath);
+        vehCtx.strokeStyle = palette.selectRing;
+        vehCtx.lineWidth = 8;
+        vehCtx.globalAlpha = 0.85;
+        vehCtx.stroke();
+        tracePath(selectedPath);
+        vehCtx.strokeStyle = pathStroke(selectedPath.kind);
+        vehCtx.lineWidth = 4;
+        vehCtx.globalAlpha = 1;
+        vehCtx.stroke();
+      }
+    }
+
+    /** Nearest path line within a few pixels of the tap, or null. */
+    function hitPath(pt) {
+      var best = null;
+      var bestDist = 12;
+      for (var i = 0; i < pathFeatures.length; i++) {
+        var f = pathFeatures[i];
+        if (!f || !Array.isArray(f.coords) || f.coords.length < 2) continue;
+        var prev = null;
+        for (var j = 0; j < f.coords.length; j++) {
+          var c = f.coords[j];
+          var cur = Geo.latLonToScreen(c[0], c[1], view, width, height);
+          if (prev) {
+            var d = Geo.distToSegment(pt.x, pt.y, prev.x, prev.y, cur.x, cur.y);
+            if (d < bestDist) {
+              bestDist = d;
+              best = f;
+            }
+          }
+          prev = cur;
+        }
+      }
+      return best;
     }
 
     function placeColour(kind) {
@@ -690,6 +733,39 @@
       if (selected) drawPlacePin(selected, true, true);
     }
 
+    /** Blue "you are here" dot with an accuracy ring. Lives only in memory. */
+    function drawUserLocation() {
+      if (!userLocation) return;
+      var pos = Geo.latLonToScreen(userLocation.lat, userLocation.lon, view, width, height);
+      if (pos.x < -80 || pos.x > width + 80 || pos.y < -80 || pos.y > height + 80) return;
+      var metresPerPx = (156543.03392 * Math.cos((userLocation.lat * Math.PI) / 180)) / Math.pow(2, view.zoom);
+      var ring = Math.min(400, (userLocation.accuracy || 0) / Math.max(metresPerPx, 0.01));
+      if (ring > 10) {
+        vehCtx.beginPath();
+        vehCtx.arc(pos.x, pos.y, ring, 0, Math.PI * 2);
+        vehCtx.fillStyle = "rgba(37, 99, 235, 0.14)";
+        vehCtx.fill();
+        vehCtx.lineWidth = 1;
+        vehCtx.strokeStyle = "rgba(37, 99, 235, 0.45)";
+        vehCtx.stroke();
+      }
+      vehCtx.beginPath();
+      vehCtx.arc(pos.x, pos.y, 8.5, 0, Math.PI * 2);
+      vehCtx.fillStyle = "#ffffff";
+      vehCtx.fill();
+      vehCtx.beginPath();
+      vehCtx.arc(pos.x, pos.y, 6, 0, Math.PI * 2);
+      vehCtx.fillStyle = "#2563eb";
+      vehCtx.fill();
+    }
+
+    function setUserLocation(loc) {
+      userLocation = loc && isFinite(loc.lat) && isFinite(loc.lon)
+        ? { lat: loc.lat, lon: loc.lon, accuracy: Number(loc.accuracy) || 0 }
+        : null;
+      scheduleDraw();
+    }
+
     function hitPlace(pt) {
       if (!placeFeatures.length) return null;
       var best = null;
@@ -718,6 +794,7 @@
       softShadows = !moving && vehicles.length + placeFeatures.length <= 120;
       drawPaths();
       drawPlaces();
+      drawUserLocation();
       if (!vehicles.length) return;
 
       var items = screenItems();
@@ -810,8 +887,14 @@
         onSelectPlace(placeHit);
         return;
       }
+      var pathHit = hitPath(pt);
+      if (pathHit) {
+        onSelectPath(pathHit);
+        return;
+      }
       onSelectVehicle(null);
       onSelectPlace(null);
+      onSelectPath(null);
     }
 
     // --------------------------------------------------------- interactions
@@ -909,6 +992,18 @@
       }
       if (wasSingleTap) {
         activateHit(pt);
+      }
+      interactUntil = 0;
+      scheduleDraw();
+    }
+
+    function onPointerCancel(ev) {
+      activePointers.delete(ev.pointerId);
+      if (activePointers.size === 0) {
+        dragOrigin = null;
+        pinchStart = null;
+        didDrag = false;
+        stage.classList.remove("is-dragging");
       }
       interactUntil = 0;
       scheduleDraw();
@@ -1080,6 +1175,11 @@
       scheduleDraw();
     }
 
+    function setSelectedPath(f) {
+      selectedPath = f || null;
+      scheduleDraw();
+    }
+
     function setSelectedPlaceId(id) {
       selectedPlaceId = id || null;
       syncPulse();
@@ -1116,7 +1216,7 @@
     vehicleCanvas.addEventListener("pointerdown", onPointerDown);
     vehicleCanvas.addEventListener("pointermove", onPointerMove);
     vehicleCanvas.addEventListener("pointerup", onPointerUp);
-    vehicleCanvas.addEventListener("pointercancel", onPointerUp);
+    vehicleCanvas.addEventListener("pointercancel", onPointerCancel);
     vehicleCanvas.addEventListener("wheel", onWheel, { passive: false });
     vehicleCanvas.addEventListener("dblclick", onDblClick);
     stage.addEventListener("keydown", onKeyDown);
@@ -1147,6 +1247,9 @@
       setPlaces: setPlaces,
       setSelectedId: setSelectedId,
       setSelectedPlaceId: setSelectedPlaceId,
+      setSelectedPath: setSelectedPath,
+      setUserLocation: setUserLocation,
+      setRememberHold: function (on) { rememberHold = !!on; },
       refreshTheme: refreshTheme,
       retryFailedTiles: retryFailedTiles,
       setTilesEnabled: setTilesEnabled

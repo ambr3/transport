@@ -35,7 +35,7 @@ if __package__ in (None, ""):
         parse_bbox,
         parse_modes,
     )
-    from proxy.boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from proxy.boards import fetch_board, fetch_bus_stops, fetch_bus_times, fetch_bus_trip, search_stations
     from proxy.geocode import fetch_geocode
     from proxy.paths import fetch_paths
     from proxy.places import fetch_places
@@ -53,7 +53,7 @@ else:
         parse_bbox,
         parse_modes,
     )
-    from .boards import fetch_board, fetch_bus_stops, fetch_bus_times, search_stations
+    from .boards import fetch_board, fetch_bus_stops, fetch_bus_times, fetch_bus_trip, search_stations
     from .geocode import fetch_geocode
     from .paths import fetch_paths
     from .places import fetch_places
@@ -78,6 +78,7 @@ ALLOWED_STATIC_DIRS = {"static"}
 TILE_PATH_RE = re.compile(r"^/tiles/(\d{1,2})/(\d{1,7})/(\d{1,7})\.png$")
 BOARD_PATH_RE = re.compile(r"^/api/boards/([A-Za-z]{3})/(departures|arrivals)$")
 BUS_TIMES_PATH_RE = re.compile(r"^/api/bus-stop/([A-Za-z0-9:_-]{1,64})/times$")
+BUS_TRIP_PATH_RE = re.compile(r"^/api/bus-trip/([0-9]{1,12})$")
 
 CSP_HEADER = (
     "default-src 'self'; "
@@ -98,7 +99,7 @@ CSP_HEADER = (
 )
 
 PERMISSIONS_POLICY = (
-    "camera=(), microphone=(), geolocation=(), payment=(), usb=(), "
+    "camera=(), microphone=(), geolocation=(self), payment=(), usb=(), "
     "interest-cohort=(), browsing-topics=()"
 )
 
@@ -219,7 +220,7 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
         # Keep terminal output quiet and avoid logging search queries.
         if getattr(self.server, "quiet", False):
             return
-        safe_path = urllib.parse.urlsplit(self.path).path
+        safe_path = urllib.parse.urlsplit(getattr(self, "path", "") or "").path
         sys.stderr.write(f"[transport-proxy] {self.command} {safe_path} -> {args[1] if len(args) > 1 else ''}\n")
 
     def _send_security_headers(self) -> None:
@@ -312,6 +313,7 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             return
         board_match = BOARD_PATH_RE.match(path)
         bus_times_match = BUS_TIMES_PATH_RE.match(path)
+        bus_trip_match = BUS_TRIP_PATH_RE.match(path)
         limited_paths = (
             "/api/vehicles",
             "/api/search",
@@ -326,7 +328,9 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             rate_key = "/api/boards"
         elif bus_times_match:
             rate_key = "/api/bus-stop/times"
-        if (path in limited_paths or board_match or bus_times_match) and not self.server.api_limiter.allow(rate_key):
+        elif bus_trip_match:
+            rate_key = "/api/bus-trip"
+        if (path in limited_paths or board_match or bus_times_match or bus_trip_match) and not self.server.api_limiter.allow(rate_key):
             self._send_json(
                 HTTPStatus.TOO_MANY_REQUESTS,
                 {"error": "Too many requests"},
@@ -351,6 +355,9 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             return
         if bus_times_match:
             self._handle_bus_times(bus_times_match.group(1), parsed.query, head_only=head_only)
+            return
+        if bus_trip_match:
+            self._handle_bus_trip(bus_trip_match.group(1), head_only=head_only)
             return
         if path == "/api/paths":
             self._handle_paths(parsed.query, head_only=head_only)
@@ -558,6 +565,21 @@ class TransportRequestHandler(BaseHTTPRequestHandler):
             )
             return
         self._send_json(HTTPStatus.OK, board, head_only=head_only)
+
+    def _handle_bus_trip(self, trip: str, *, head_only: bool) -> None:
+        try:
+            payload = fetch_bus_trip(trip)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)}, head_only=head_only)
+            return
+        except Exception as exc:
+            self._send_json(
+                HTTPStatus.BAD_GATEWAY,
+                {"error": str(exc) or "Bus trip lookup failed"},
+                head_only=head_only,
+            )
+            return
+        self._send_json(HTTPStatus.OK, payload, head_only=head_only)
 
     def _handle_paths(self, query: str, *, head_only: bool) -> None:
         params = urllib.parse.parse_qs(query, keep_blank_values=False)

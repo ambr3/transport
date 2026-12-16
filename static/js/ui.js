@@ -121,7 +121,11 @@
   function initSplash() {
     var splash = $("splash");
     if (!splash) return;
-    function done() { splash.classList.add("is-done"); }
+    function done() {
+      splash.classList.add("is-done");
+      // Hand the page background back to the theme (startup-boot.js set it black).
+      try { document.documentElement.style.backgroundColor = ""; } catch (err) { /* ignore */ }
+    }
     splash.addEventListener("animationend", function (ev) {
       if (ev.target === splash) done();
     });

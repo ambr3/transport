@@ -4,7 +4,7 @@ A map of planes (worldwide), UK buses and trains, plus paths, cycle routes, and 
 
 https://ambr3.github.io/transport/
 
-Map-only works with every layer off — type a town name to move the map. Turn a button on only when you want that thing. The app does not use where you are standing. It asks you first before it looks up a named station or bus stop.
+Map-only works with every layer off — type a town name to move the map. Turn a button on only when you want that thing. It asks you first before it looks up a named station or bus stop. GPS is used only if you tap the location button.
 
 ## Friends and family for now
 
@@ -14,18 +14,36 @@ If you are really interested, [contact me](https://ambr3.github.io/site/) for th
 
 ## Privacy
 
-Live planes, buses, trains, paths, and places are looked up only after you turn that button on. Lookup place sends the typed town name (not GPS). The map pictures themselves load once the page is open (and, on the public site, once the shared password is accepted).
+No account. No adverts. No tracking. No analytics. No cookies.
 
-No account. No adverts. No tracking.
+Live planes, buses, trains, paths, and places are looked up only after you turn that button on. Lookup place sends the typed town name.
 
-The map and the live dots come from other free websites. When a button is on, that website can see that your phone asked, and sometimes which area, station, or stop you asked about.
+### What leaves your device
+
+| When | Who sees it | What they see |
+|---|---|---|
+| Always (map open) | OpenStreetMap tile servers | Your IP address, the map tiles you view (area and zoom), and the web address of this app |
+| Public site, every open | Cloudflare (runs the helper) | Your IP address, and the shared password, to check it |
+| Planes on | Cloudflare helper, then adsb.lol | Map centre point and radius |
+| Buses on | Cloudflare helper, then bustimes.org | Map area. The stop you ask for times, and the trip if you tap Show next stops |
+| Trains on, station board | Cloudflare helper, then railinfo.uk | The station you picked |
+| Paths or Places on | Cloudflare helper, then an Overpass server (overpass-api.de, lz4.overpass-api.de, overpass.openstreetmap.fr, overpass.kumi.systems) | Map area |
+| Lookup place | Cloudflare helper, then Nominatim, then Photon (photon.komoot.io) if needed | The typed text |
+
+A local copy on your own computer does the same lookups from the Python helper instead of Cloudflare. For buses it uses England bus data from the Department for Transport (the whole file is downloaded, no area is sent) and keeps a map tile cache in `.cache/tiles/` (Clear all does not touch it; delete that folder to remove it).
+
+Not sent by the app: the GPS reading itself, your name, an account. The location button runs only when you tap it and draws a dot on the map. The reading is not sent or saved. The map then moves to you, so any layer that is on looks up that area.
+
+### What is saved on your device
+
+The shared password you typed (public site only), the last map position, up to 10 recent searches (kept 3 days), the theme, that you saw the tour, and the app's own files so it starts offline. **Clear all saved data** in Sources erases it. The shared dark/light setting used by other Seclusa apps is left alone.
 
 ## Where it comes from
 
-- **Map, paths, places, and town search** — OpenStreetMap (tiles, Overpass, Nominatim / Photon). They can see which part of the map you are looking at, or the typed place name for Lookup place — not GPS.
-- **Planes** — adsb.lol. Up to 250 nautical miles around the map centre, anywhere the feeders cover. Not for flying.
-- **Buses and bus stops** — bustimes.org, using UK government bus data, through the app helper. The helper asks for the area on the map, and the stop if you ask for times. UK only.
-- **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. Check the real board. UK only.
+- **Map, paths, places, and town search** — OpenStreetMap (tiles, Overpass, Nominatim / Photon). ODbL 1.0.
+- **Planes** — adsb.lol. ODbL 1.0. Up to 250 nautical miles around the map centre, anywhere the feeders cover. Not for flying.
+- **Buses and bus stops** — bustimes.org on the public site, built on UK government bus open data (OGL v3.0). A local copy uses England bus data from the Department for Transport. The trip is asked only if you tap Show next stops.
+- **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. Check the real board. UK only.
 - **Paths and cycle routes** — OpenStreetMap footpaths, bridleways, cycleways, and signed networks for the area on screen.
 - **Places** — OpenStreetMap restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Opt-in. Tags can be wrong — not a guidebook.
 

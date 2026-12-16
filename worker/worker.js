@@ -29,13 +29,14 @@ const RAILINFO_BOARD_URL = "https://api.railinfo.uk/boards";
 const BUSTIMES_VEHICLES_URL = "https://bustimes.org/vehicles.json";
 const BUSTIMES_STOPS_URL = "https://bustimes.org/stops.json";
 const BUSTIMES_TIMES_URL = "https://bustimes.org/stops";
+const BUSTIMES_TRIP_URL = "https://bustimes.org/api/trips";
 const OVERPASS_URLS = [
   "https://overpass-api.de/api/interpreter",
   "https://lz4.overpass-api.de/api/interpreter",
   "https://overpass.openstreetmap.fr/api/interpreter",
   "https://overpass.kumi.systems/api/interpreter",
 ];
-const WORKER_USER_AGENT = "SeclusaTransport-Worker/0.1 (+https://github.com)";
+const WORKER_USER_AGENT = "SeclusaTransport-Worker/0.1 (+https://github.com/ambr3/transport)";
 const STALE_MAX_MS = 5 * 60 * 1000;
 const MAX_UPSTREAM_BYTES = 8 * 1024 * 1024;
 const MAX_BOARD_BYTES = 1 * 1024 * 1024;
@@ -65,6 +66,7 @@ const PLACE_KIND_SET = new Set([
 const CACHE_ORIGIN = "https://seclusa-transport-cache.internal";
 const CRS_RE = /^[A-Za-z]{3}$/;
 const ATCO_RE = /^[A-Za-z0-9:_-]{1,64}$/;
+const TRIP_ID_RE = /^[0-9]{1,12}$/;
 const MAX_BUS_BBOX_AREA = 0.15;
 
 const LOOKUP_WINDOW_MS = 60 * 1000;
@@ -186,6 +188,33 @@ function pathCoordsFromGeometry(geom) {
     if (out.length >= MAX_PATH_COORDS) break;
   }
   return out;
+}
+
+/** Keep only the headsign and each stop with its four time strings. */
+export function normalizeBusTrip(payload) {
+  const data = payload && typeof payload === "object" && !Array.isArray(payload) ? payload : {};
+  const times = Array.isArray(data.times) ? data.times.slice(0, 300) : [];
+  const keys = ["aimed_arrival_time", "aimed_departure_time", "expected_arrival_time", "expected_departure_time"];
+  const out = [];
+  for (const item of times) {
+    if (!item || typeof item !== "object") continue;
+    const stop = item.stop && typeof item.stop === "object" ? item.stop : {};
+    const row = {
+      name: String(stop.name || "").slice(0, 120),
+      atco: String(stop.atco_code || "").slice(0, 64),
+    };
+    for (const key of keys) {
+      const val = item[key];
+      row[key] = typeof val === "string" && val.length <= 16 ? val : null;
+    }
+    out.push(row);
+  }
+  return {
+    id: Number.isInteger(data.id) ? data.id : null,
+    headsign: String(data.headsign || "").slice(0, 120),
+    times: out,
+    source: "bustimes.org",
+  };
 }
 
 export function normalizeOverpassPaths(payload) {
@@ -498,11 +527,12 @@ function ensureFeedSlot(mem, feedKey) {
   if (!mem[feedKey]) {
     mem[feedKey] = { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 };
   }
-  const keys = Object.keys(mem).filter((k) => k.startsWith("planes:"));
-  if (keys.length > 24) {
+  // Never evict the slot we just handed out (a new slot has fetchedAt 0 and would sort first).
+  const keys = Object.keys(mem).filter((k) => k.startsWith("planes:") && k !== feedKey);
+  if (keys.length > 23) {
     keys
       .sort((a, b) => (mem[a].fetchedAt || 0) - (mem[b].fetchedAt || 0))
-      .slice(0, keys.length - 24)
+      .slice(0, keys.length - 23)
       .forEach((k) => {
         delete mem[k];
       });
@@ -518,7 +548,23 @@ export function parseAllowedOrigins(raw) {
     .filter((s) => /^https?:\/\/[^/\s]+$/i.test(s));
 }
 
+/** Number from a query parameter; a missing or empty value is NaN (Number(null) would be 0). */
+function numParam(url, name) {
+  const raw = url.searchParams.get(name);
+  if (raw == null || String(raw).trim() === "") return NaN;
+  return Number(raw);
+}
+
+function safeDecode(raw) {
+  try {
+    return decodeURIComponent(raw || "");
+  } catch (err) {
+    return "";
+  }
+}
+
 export function clampInt(raw, fallback, min, max) {
+  if (raw == null || String(raw).trim() === "") return fallback;
   const n = Number(raw);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
@@ -942,6 +988,7 @@ export function createWorkerHandler(deps = {}) {
       url.pathname === "/api/buses" ||
       url.pathname === "/api/bus-stops" ||
       /^\/api\/bus-stop\/[^/]+\/times$/.test(url.pathname) ||
+      /^\/api\/bus-trip\/[^/]+$/.test(url.pathname) ||
       /^\/api\/boards\/[A-Za-z]{3}\/(departures|arrivals)$/.test(url.pathname);
     if (lookupPath) {
       const lk = clientKey(request);
@@ -1034,10 +1081,10 @@ export function createWorkerHandler(deps = {}) {
     }
 
     if (url.pathname === "/api/buses") {
-      const xmin = Number(url.searchParams.get("xmin"));
-      const ymin = Number(url.searchParams.get("ymin"));
-      const xmax = Number(url.searchParams.get("xmax"));
-      const ymax = Number(url.searchParams.get("ymax"));
+      const xmin = numParam(url, "xmin");
+      const ymin = numParam(url, "ymin");
+      const xmax = numParam(url, "xmax");
+      const ymax = numParam(url, "ymax");
       if (
         ![xmin, ymin, xmax, ymax].every((n) => Number.isFinite(n)) ||
         !(ymin < ymax && xmin < xmax) ||
@@ -1083,10 +1130,10 @@ export function createWorkerHandler(deps = {}) {
     }
 
     if (url.pathname === "/api/bus-stops") {
-      const west = Number(url.searchParams.get("west"));
-      const south = Number(url.searchParams.get("south"));
-      const east = Number(url.searchParams.get("east"));
-      const north = Number(url.searchParams.get("north"));
+      const west = numParam(url, "west");
+      const south = numParam(url, "south");
+      const east = numParam(url, "east");
+      const north = numParam(url, "north");
       if (
         ![west, south, east, north].every((n) => Number.isFinite(n)) ||
         !(south < north && west < east) ||
@@ -1132,7 +1179,7 @@ export function createWorkerHandler(deps = {}) {
 
     const busTimesMatch = url.pathname.match(/^\/api\/bus-stop\/([^/]+)\/times$/);
     if (busTimesMatch) {
-      const atco = decodeURIComponent(busTimesMatch[1] || "").trim();
+      const atco = safeDecode(busTimesMatch[1]).trim();
       if (!ATCO_RE.test(atco) || atco.includes("..") || atco.includes("/")) {
         return jsonResponse({ ok: false, error: "Invalid bus stop code" }, 400, cors);
       }
@@ -1166,11 +1213,43 @@ export function createWorkerHandler(deps = {}) {
       }
     }
 
+    const busTripMatch = url.pathname.match(/^\/api\/bus-trip\/([^/]+)$/);
+    if (busTripMatch) {
+      const trip = safeDecode(busTripMatch[1]).trim();
+      if (!TRIP_ID_RE.test(trip)) {
+        return jsonResponse({ ok: false, error: "Invalid bus trip id" }, 400, cors);
+      }
+      try {
+        const upstream = await fetchChecked(
+          fetchImpl,
+          `${BUSTIMES_TRIP_URL}/${trip}/`,
+          { "User-Agent": WORKER_USER_AGENT, Accept: "application/json" }
+        );
+        if (!upstream.ok) {
+          return jsonResponse({ ok: false, error: `Upstream returned HTTP ${upstream.status}` }, 502, cors);
+        }
+        const body = await upstream.text();
+        if (body.length > MAX_BOARD_BYTES) {
+          return jsonResponse({ ok: false, error: "Upstream payload exceeded size limit" }, 502, cors);
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(body);
+        } catch {
+          return jsonResponse({ ok: false, error: "Unexpected upstream payload" }, 502, cors);
+        }
+        return jsonResponse(normalizeBusTrip(parsed), 200, cors);
+      } catch (err) {
+        const msg = err && err.message ? err.message : "Bus trip lookup failed";
+        return jsonResponse({ ok: false, error: msg }, 502, cors);
+      }
+    }
+
     if (url.pathname === "/api/paths") {
-      const south = Number(url.searchParams.get("south"));
-      const west = Number(url.searchParams.get("west"));
-      const north = Number(url.searchParams.get("north"));
-      const east = Number(url.searchParams.get("east"));
+      const south = numParam(url, "south");
+      const west = numParam(url, "west");
+      const north = numParam(url, "north");
+      const east = numParam(url, "east");
       if (
         ![south, west, north, east].every((n) => Number.isFinite(n)) ||
         !(south < north && west < east) ||
@@ -1281,10 +1360,10 @@ export function createWorkerHandler(deps = {}) {
     }
 
     if (url.pathname === "/api/places") {
-      const south = Number(url.searchParams.get("south"));
-      const west = Number(url.searchParams.get("west"));
-      const north = Number(url.searchParams.get("north"));
-      const east = Number(url.searchParams.get("east"));
+      const south = numParam(url, "south");
+      const west = numParam(url, "west");
+      const north = numParam(url, "north");
+      const east = numParam(url, "east");
       if (
         ![south, west, north, east].every((n) => Number.isFinite(n)) ||
         !(south < north && west < east) ||

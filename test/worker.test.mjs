@@ -737,3 +737,51 @@ test("worker throttles repeated wrong passphrases and does not burn daily cap on
   assert.equal(blocked.status, 429);
   assert.equal(blocked.headers.get("Retry-After"), "60");
 });
+
+test("/api/bus-trip requires passphrase, validates the id and strips tracks", async () => {
+  let calls = 0;
+  const handler = createWorkerHandler({
+    fetchImpl: async (url) => {
+      calls += 1;
+      assert.equal(String(url), "https://bustimes.org/api/trips/628432471/");
+      return new Response(
+        JSON.stringify({
+          id: 628432471,
+          headsign: "Leicester",
+          times: [
+            {
+              stop: { atco_code: "1800SHIC0G1", name: "Shudehill", location: [1, 2] },
+              aimed_departure_time: "21:30",
+              expected_departure_time: "22:00",
+              track: [[1, 2]],
+            },
+          ],
+        }),
+        { status: 200 }
+      );
+    },
+  });
+  const url = "https://worker.example.workers.dev/api/bus-trip/628432471";
+
+  const denied = await handler(new Request(url, { headers: { Origin: ORIGIN, "X-Access-Key": "wrong" } }), ENV);
+  assert.equal(denied.status, 401);
+  assert.equal(calls, 0);
+
+  const badId = await handler(
+    new Request("https://worker.example.workers.dev/api/bus-trip/12ab", {
+      headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE },
+    }),
+    ENV
+  );
+  assert.equal(badId.status, 400);
+  assert.equal(calls, 0);
+
+  const ok = await handler(new Request(url, { headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE } }), ENV);
+  assert.equal(ok.status, 200);
+  const body = await ok.json();
+  assert.equal(body.headsign, "Leicester");
+  assert.equal(body.times[0].name, "Shudehill");
+  assert.equal(body.times[0].expected_departure_time, "22:00");
+  assert.equal("track" in body.times[0], false);
+  assert.equal(calls, 1);
+});

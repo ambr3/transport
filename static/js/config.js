@@ -6,8 +6,9 @@
  *
  * When hosted statically on GitHub Pages, the app switches to remote mode:
  *   - Prompts for the shared family passphrase before loading map tiles or feeds
- *   - Fetches planes (map-centre circle, worldwide) and GB trains through your passphrase-gated Cloudflare Worker
- *   - Fetches OpenStreetMap tiles directly and UK buses from bustimes.org
+ *   - Fetches planes, GB trains, buses, paths, places, stops and search through
+ *     your passphrase-gated Cloudflare Worker (the Worker calls the upstream APIs)
+ *   - Fetches OpenStreetMap tiles directly from the browser
  *
  * After deploying worker/worker.js on Cloudflare, set `workerUrl` below to
  * your Worker URL (no trailing slash) — e.g.:
@@ -21,7 +22,6 @@
   var CONFIG = {
     workerUrl: "https://seclusa-transport-proxy.ambr3.workers.dev",
     remoteTileUrl: "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-    remoteBusUrl: "https://bustimes.org/vehicles.json",
     remoteBusMinZoom: 10,
     planeCacheTtlMs: 45000,
     trainCacheTtlMs: 25000,
