@@ -13,7 +13,7 @@ import time
 import urllib.parse
 from typing import Any, Callable
 
-from .upstream import validate_upstream_url
+from .upstream import UpstreamError, validate_upstream_url
 
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
@@ -84,9 +84,9 @@ def _post_overpass(
             detail = (exc.read(200) or b"").decode("utf-8", "replace")
         except Exception:
             detail = ""
-        raise ValueError(f"Overpass HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
+        raise UpstreamError(f"Overpass HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
     if len(data) > MAX_JSON_BYTES:
-        raise ValueError("Overpass payload exceeded size limit")
+        raise UpstreamError("Overpass payload exceeded size limit")
     return data
 
 
@@ -214,11 +214,11 @@ def fetch_places(
             text = raw.decode("utf-8")
             trimmed = text.lstrip("\ufeff \t\r\n")
             if not trimmed.startswith("{"):
-                last_err = ValueError("Places are busy. Try again in a moment.")
+                last_err = UpstreamError("Places are busy. Try again in a moment.")
                 continue
             candidate = json.loads(text)
             if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list):
-                last_err = ValueError("Places are busy. Try again in a moment.")
+                last_err = UpstreamError("Places are busy. Try again in a moment.")
                 continue
             parsed = candidate
             break
@@ -226,7 +226,7 @@ def fetch_places(
             last_err = exc
             continue
     if parsed is None:
-        raise ValueError(str(last_err) if last_err else "Overpass unavailable")
+        raise UpstreamError(str(last_err) if last_err else "Overpass unavailable")
 
     features = normalize_overpass_places(parsed)
     result = {

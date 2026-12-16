@@ -10,6 +10,10 @@ LOOPBACK_HTTP_HOSTS = {"127.0.0.1", "localhost", "::1"}
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 
 
+class UpstreamError(Exception):
+    """The remote service failed or misbehaved (reported as 502, not as a bad request)."""
+
+
 class _NoAutoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
@@ -73,16 +77,16 @@ def read_url(
                 if exc.code not in _REDIRECT_STATUSES:
                     raise
                 if hop == max_hops:
-                    raise ValueError("Upstream redirect limit reached")
+                    raise UpstreamError("Upstream redirect limit reached")
                 loc = exc.headers.get("Location") if exc.headers else None
                 if not loc:
-                    raise ValueError("Upstream redirect had no Location")
+                    raise UpstreamError("Upstream redirect had no Location")
                 nxt = validate_upstream_url(urllib.parse.urljoin(current, loc))
                 nxt_key = _endpoint_key(nxt)
                 if nxt_key != origin:
                     same_scheme = nxt_key[0] == origin[0]
                     if not (same_scheme and nxt_key[1] in extra_hosts):
-                        raise ValueError("Upstream redirect left the allowed host")
+                        raise UpstreamError("Upstream redirect left the allowed host")
                 current = nxt
                 continue
             finally:
@@ -96,6 +100,6 @@ def read_url(
         finally:
             resp.close()
         if len(data) > max_bytes:
-            raise ValueError("Upstream response exceeded size safety limit")
+            raise UpstreamError("Upstream response exceeded size safety limit")
         return data
-    raise ValueError("Upstream redirect limit reached")
+    raise UpstreamError("Upstream redirect limit reached")

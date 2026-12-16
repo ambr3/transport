@@ -785,3 +785,36 @@ test("/api/bus-trip requires passphrase, validates the id and strips tracks", as
   assert.equal("track" in body.times[0], false);
   assert.equal(calls, 1);
 });
+
+test("lookup answers are cached for repeat requests, and only for callers with the passphrase", async () => {
+  const store = new Map();
+  const fakeCache = {
+    async match(req) {
+      const hit = store.get(req.url);
+      return hit ? new Response(hit, { status: 200 }) : undefined;
+    },
+    async put(req, resp) {
+      store.set(req.url, await resp.text());
+    },
+  };
+  let calls = 0;
+  const handler = createWorkerHandler({
+    getCache: () => fakeCache,
+    fetchImpl: async () => {
+      calls += 1;
+      return new Response(
+        JSON.stringify({ id: 1, headsign: "Leicester", times: [] }),
+        { status: 200 }
+      );
+    },
+  });
+  const url = "https://worker.example.workers.dev/api/bus-trip/628432471";
+  const good = () => new Request(url, { headers: { Origin: ORIGIN, "X-Access-Key": ENV.ACCESS_PASSPHRASE } });
+  assert.equal((await handler(good(), ENV)).status, 200);
+  const second = await handler(good(), ENV);
+  assert.equal(second.status, 200);
+  assert.equal(second.headers.get("X-Seclusa-Cache"), "hit");
+  assert.equal(calls, 1);
+  const denied = await handler(new Request(url, { headers: { Origin: ORIGIN, "X-Access-Key": "wrong" } }), ENV);
+  assert.equal(denied.status, 401);
+});

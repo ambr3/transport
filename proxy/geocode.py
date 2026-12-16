@@ -15,7 +15,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-from .upstream import validate_upstream_url
+from .upstream import UpstreamError, validate_upstream_url
 
 NOMINATIM_URL = "https://nominatim.openstreetmap.org/search"
 PHOTON_URL = "https://photon.komoot.io/api/"
@@ -64,13 +64,13 @@ def _get_json(
             detail = (exc.read(200) or b"").decode("utf-8", "replace")
         except Exception:
             detail = ""
-        raise ValueError(f"Geocode HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
+        raise UpstreamError(f"Geocode HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
     if len(data) > MAX_JSON_BYTES:
-        raise ValueError("Geocode payload exceeded size limit")
+        raise UpstreamError("Geocode payload exceeded size limit")
     text = data.decode("utf-8")
     trimmed = text.lstrip("\ufeff \t\r\n")
     if not trimmed.startswith("{") and not trimmed.startswith("["):
-        raise ValueError("Unexpected geocode payload")
+        raise UpstreamError("Unexpected geocode payload")
     return json.loads(text)
 
 
@@ -193,11 +193,14 @@ def fetch_geocode(
 
     def _pace() -> None:
         global _last_upstream_at
+        # Reserve the next slot under the lock, then wait outside it.
         with _lock:
-            wait = MIN_INTERVAL_SEC - (time.time() - _last_upstream_at)
-            if wait > 0:
-                time.sleep(wait)
-            _last_upstream_at = time.time()
+            now = time.time()
+            start = max(now, _last_upstream_at + MIN_INTERVAL_SEC)
+            _last_upstream_at = start
+        wait = start - now
+        if wait > 0:
+            time.sleep(wait)
 
     results: list[dict[str, Any]] = []
     source = "Nominatim"
@@ -243,7 +246,7 @@ def fetch_geocode(
             results = []
 
     if not results and last_err:
-        raise ValueError(str(last_err) or "Place lookup failed")
+        raise UpstreamError(str(last_err) or "Place lookup failed")
 
     payload = {
         "results": results,

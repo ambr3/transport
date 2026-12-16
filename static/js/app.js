@@ -1982,7 +1982,10 @@
     var box = $("search-results");
     var input = $("search-input");
     if (box) box.hidden = true;
-    if (input) input.setAttribute("aria-expanded", "false");
+    if (input) {
+      input.setAttribute("aria-expanded", "false");
+      input.removeAttribute("aria-activedescendant");
+    }
     state.searchHighlight = -1;
     syncSearchOpenClass();
   }
@@ -2119,6 +2122,8 @@
     btn.type = "button";
     btn.className = "search-item";
     btn.setAttribute("role", "option");
+    btn.id = "search-opt-" + idx;
+    btn.setAttribute("aria-selected", "false");
     btn.setAttribute("data-idx", String(idx));
 
     var main = document.createElement("span");
@@ -2447,7 +2452,10 @@
     var buttons = $("search-results").querySelectorAll(".search-item");
     for (var i = 0; i < buttons.length; i++) {
       buttons[i].classList.toggle("is-active", i === state.searchHighlight);
+      buttons[i].setAttribute("aria-selected", i === state.searchHighlight ? "true" : "false");
     }
+    var input = $("search-input");
+    if (input) input.setAttribute("aria-activedescendant", "search-opt-" + state.searchHighlight);
   }
 
   // ----------------------------------------------------------- modal sheets

@@ -42,6 +42,15 @@ _board_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _stops_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
 _times_cache: dict[str, tuple[float, dict[str, Any]]] = {}
 _trip_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_CACHE_LIMIT = 200
+
+
+def _remember(cache: dict, key: str, value: Any) -> None:
+    """Store a cache entry; drop the oldest entries so a cache never grows without limit."""
+    cache[key] = value
+    if len(cache) > _CACHE_LIMIT:
+        for old in sorted(cache, key=lambda k: cache[k][0])[: len(cache) - _CACHE_LIMIT + 20]:
+            cache.pop(old, None)
 
 
 def validate_crs(crs: str) -> str:
@@ -284,7 +293,7 @@ def search_stations(
     parsed = _fetch_json(url, user_agent, timeout, fetcher)
     stations = normalize_stations(parsed)
     with _lock:
-        _station_cache[key] = (now, stations)
+        _remember(_station_cache, key, (now, stations))
     return stations
 
 
@@ -310,7 +319,7 @@ def fetch_board(
     parsed = _fetch_json(url, user_agent, timeout, fetcher)
     board = normalize_board(parsed, kind=board_kind)
     with _lock:
-        _board_cache[cache_key] = (now, board)
+        _remember(_board_cache, cache_key, (now, board))
     return board
 
 
@@ -342,7 +351,7 @@ def fetch_bus_stops(
     parsed = _fetch_json(url, user_agent, timeout, fetcher)
     stops = normalize_bus_stops(parsed)
     with _lock:
-        _stops_cache[key] = (now, stops)
+        _remember(_stops_cache, key, (now, stops))
     return stops
 
 
@@ -394,9 +403,7 @@ def fetch_bus_trip(
     parsed = _fetch_json(url, user_agent, timeout, fetcher)
     result = normalize_bus_trip(parsed)
     with _lock:
-        if len(_trip_cache) > 200:
-            _trip_cache.clear()
-        _trip_cache[clean] = (now, result)
+        _remember(_trip_cache, clean, (now, result))
     return result
 
 
@@ -419,5 +426,5 @@ def fetch_bus_times(
     parsed = _fetch_json(url, user_agent, timeout, fetcher)
     board = normalize_bus_times(parsed, atco=clean, stop_name=stop_name)
     with _lock:
-        _times_cache[clean] = (now, board)
+        _remember(_times_cache, clean, (now, board))
     return board

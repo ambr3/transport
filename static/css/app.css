@@ -324,13 +324,6 @@ html[data-theme="dark"] .map-tiles {
   color: var(--text-dim);
 }
 
-.hud-popover-hint {
-  margin: 0;
-  font-size: 12px;
-  line-height: 1.4;
-  color: var(--text-dim);
-}
-
 .menu-list {
   display: flex;
   flex-direction: column;
@@ -499,121 +492,7 @@ html[data-theme="dark"] .map-tiles {
 
 /* ----------------------------------------------------------- mode toggles */
 
-.controls-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.mode-group {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-.mode-chip {
-  height: 32px;
-  padding: 0 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border-strong);
-  background: var(--surface);
-  font-size: 12.5px;
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  transition:
-    background-color 0.12s ease,
-    border-color 0.12s ease,
-    color 0.12s ease,
-    transform 0.1s ease;
-}
-
-.mode-chip:hover {
-  background: var(--surface-2);
-}
-
-.mode-chip:active {
-  transform: scale(0.97);
-}
-
-.mode-chip[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--accent-text);
-  border-color: var(--accent);
-}
-
 /* Idle chips keep a mode tint so colour reads before you tap. */
-.mode-chip--plane:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--mode-plane) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--mode-plane) 9%, var(--surface));
-}
-
-.mode-chip--bus:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--mode-bus) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--mode-bus) 9%, var(--surface));
-}
-
-.mode-chip--train:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--mode-train) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--mode-train) 9%, var(--surface));
-}
-
-.mode-chip--paths:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--mode-paths) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--mode-paths) 9%, var(--surface));
-}
-
-.mode-chip--places:not([aria-pressed="true"]) {
-  border-color: color-mix(in srgb, var(--mode-places) 58%, var(--border-strong));
-  background: color-mix(in srgb, var(--mode-places) 9%, var(--surface));
-}
-
-.mode-chip--plane[aria-pressed="true"] {
-  background: var(--mode-plane);
-  border-color: var(--mode-plane);
-  color: #ffffff;
-}
-
-.mode-chip--bus[aria-pressed="true"] {
-  background: var(--mode-bus);
-  border-color: var(--mode-bus);
-  color: #ffffff;
-}
-
-.mode-chip--train[aria-pressed="true"] {
-  background: var(--mode-train);
-  border-color: var(--mode-train);
-  color: #ffffff;
-}
-
-.mode-chip--paths[aria-pressed="true"] {
-  background: var(--mode-paths);
-  border-color: var(--mode-paths);
-  color: #ffffff;
-}
-
-.mode-chip--places[aria-pressed="true"] {
-  background: var(--mode-places);
-  border-color: var(--mode-places);
-  color: #ffffff;
-}
-
-.mode-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  flex: none;
-}
-
-.mode-dot--plane { background: var(--mode-plane); }
-.mode-dot--bus { background: var(--mode-bus); }
-.mode-dot--train { background: var(--mode-train); }
-.mode-dot--paths { background: var(--mode-paths); }
-.mode-dot--places { background: var(--mode-places); }
 
 .paths-legend {
   pointer-events: none;
@@ -707,10 +586,6 @@ html[data-theme="dark"] .map-tiles {
 .places-legend-swatch--museum { background: #7c3aed; }
 .places-legend-swatch--park { background: #16a34a; }
 .places-legend-swatch--attraction { background: #8b5cf6; }
-
-.mode-chip[aria-pressed="true"] .mode-dot {
-  background: #ffffff;
-}
 
 .live-controls {
   display: flex;
@@ -1347,18 +1222,8 @@ html[data-theme="dark"] .map-tiles {
   color: var(--text-dim);
 }
 
-.sheet-block > .sheet-hint + .sheet-hint,
-.sheet-block > .sheet-hint + .source-warnings {
+.sheet-block > .sheet-hint + .sheet-hint {
   margin-top: 8px;
-}
-
-ul.source-warnings {
-  padding-left: 1.15em;
-  list-style: disc;
-}
-
-ul.source-warnings li + li {
-  margin-top: 6px;
 }
 
 .sheet-mode-row {
@@ -1668,25 +1533,6 @@ ul.source-warnings li + li {
   .hud-popover {
     padding: 8px;
     gap: 7px;
-  }
-
-  .controls-row {
-    gap: 6px;
-  }
-
-  .mode-group {
-    flex: 1;
-    min-width: 0;
-    flex-wrap: wrap;
-    gap: 5px;
-  }
-
-  .mode-chip {
-    height: 28px;
-    padding: 0 9px;
-    font-size: 12px;
-    gap: 5px;
-    flex: none;
   }
 
   .status-pill {

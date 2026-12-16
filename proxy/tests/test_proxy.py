@@ -964,7 +964,7 @@ class GeocodeNormalizerTests(unittest.TestCase):
 class UpstreamRedirectTests(unittest.TestCase):
     def test_redirect_must_stay_on_the_same_host(self) -> None:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-        from proxy.upstream import read_url
+        from proxy.upstream import UpstreamError, read_url
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
@@ -1007,7 +1007,7 @@ class UpstreamRedirectTests(unittest.TestCase):
                 max_bytes=1000,
             )
             self.assertEqual(data, b"ok-tile")
-            with self.assertRaises(ValueError):
+            with self.assertRaises(UpstreamError):
                 read_url(
                     f"http://127.0.0.1:{port}/away",
                     headers={"User-Agent": "test"},
@@ -1015,7 +1015,7 @@ class UpstreamRedirectTests(unittest.TestCase):
                     max_bytes=1000,
                 )
             # Sibling hostname (127.0.0.1 → localhost) needs an explicit allow-list.
-            with self.assertRaises(ValueError):
+            with self.assertRaises(UpstreamError):
                 read_url(
                     f"http://127.0.0.1:{port}/to-localhost",
                     headers={"User-Agent": "test"},
@@ -1033,6 +1033,16 @@ class UpstreamRedirectTests(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+class CycleRouteQueryTests(unittest.TestCase):
+    def test_cycle_routes_ask_for_member_geometry(self) -> None:
+        from proxy.paths import _cycle_routes_query, _overpass_query
+
+        for query in (_cycle_routes_query(51.5, -0.14, 51.52, -0.1), _overpass_query(51.5, -0.14, 51.52, -0.1)):
+            # "out tags" would return relations with no members, so no route could ever be drawn.
+            self.assertNotIn("out tags", query)
+            self.assertIn("out geom(51.50000,-0.14000,51.52000,-0.10000);", query)
 
 
 if __name__ == "__main__":

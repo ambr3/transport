@@ -14,7 +14,7 @@ import time
 import urllib.parse
 from typing import Any, Callable
 
-from .upstream import validate_upstream_url
+from .upstream import UpstreamError, validate_upstream_url
 
 OVERPASS_URLS = (
     "https://overpass-api.de/api/interpreter",
@@ -88,9 +88,9 @@ def _post_overpass(
             detail = (exc.read(200) or b"").decode("utf-8", "replace")
         except Exception:
             detail = ""
-        raise ValueError(f"Overpass HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
+        raise UpstreamError(f"Overpass HTTP {exc.code}" + (f": {detail[:100]}" if detail else "")) from exc
     if len(data) > MAX_JSON_BYTES:
-        raise ValueError("Overpass payload exceeded size limit")
+        raise UpstreamError("Overpass payload exceeded size limit")
     return data
 
 
@@ -121,10 +121,8 @@ def _cycle_routes_query(south: float, west: float, north: float, east: float) ->
     bbox = _bbox_clause(south, west, north, east)
     return f"""
 [out:json][timeout:25];
-relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox})->.routes;
-way(r.routes)({bbox});
-out geom;
-.routes out tags;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox});
+out geom({bbox});
 """.strip()
 
 
@@ -144,10 +142,8 @@ def _overpass_query(south: float, west: float, north: float, east: float) -> str
   way["highway"="cycleway"]({bbox});
 );
 out geom;
-relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox})->.routes;
-way(r.routes)({bbox});
-out geom;
-.routes out tags;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"]({bbox});
+out geom({bbox});
 """.strip()
 
 
@@ -293,11 +289,11 @@ def fetch_paths(
                 trimmed = text.lstrip("\ufeff \t\r\n")
                 # Some Overpass mirrors answer HTTP 200 with an HTML error page.
                 if not trimmed.startswith("{"):
-                    last_err = ValueError("Paths are busy. Try again in a moment.")
+                    last_err = UpstreamError("Paths are busy. Try again in a moment.")
                     continue
                 candidate = json.loads(text)
                 if not isinstance(candidate, dict) or not isinstance(candidate.get("elements"), list):
-                    last_err = ValueError("Paths are busy. Try again in a moment.")
+                    last_err = UpstreamError("Paths are busy. Try again in a moment.")
                     continue
                 return candidate
             except Exception as exc:
@@ -325,7 +321,7 @@ def fetch_paths(
         except Exception:
             parsed = None
     if parsed is None:
-        raise ValueError("Overpass unavailable")
+        raise UpstreamError("Overpass unavailable")
 
     features = normalize_overpass(parsed)
     result = {

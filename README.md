@@ -28,7 +28,7 @@ Live planes, buses, trains, paths, and places are looked up only after you turn 
 | Buses on | Cloudflare helper, then bustimes.org | Map area. The stop you ask for times, and the trip if you tap Show next stops |
 | Trains on, station board | Cloudflare helper, then railinfo.uk | The station you picked |
 | Paths or Places on | Cloudflare helper, then an Overpass server (overpass-api.de, lz4.overpass-api.de, overpass.openstreetmap.fr, overpass.kumi.systems) | Map area |
-| Lookup place | Cloudflare helper, then Nominatim, then Photon (photon.komoot.io) if needed | The typed text |
+| Lookup place | Cloudflare helper, then Nominatim, then Photon (photon.komoot.io, free to use fairly, may be throttled) if needed | The typed text |
 
 A local copy on your own computer does the same lookups from the Python helper instead of Cloudflare. For buses it uses England bus data from the Department for Transport (the whole file is downloaded, no area is sent) and keeps a map tile cache in `.cache/tiles/` (Clear all does not touch it; delete that folder to remove it).
 
@@ -43,7 +43,7 @@ The shared password you typed (public site only), the last map position, up to 1
 - **Map, paths, places, and town search** — OpenStreetMap (tiles, Overpass, Nominatim / Photon). ODbL 1.0.
 - **Planes** — adsb.lol. ODbL 1.0. Up to 250 nautical miles around the map centre, anywhere the feeders cover. Not for flying.
 - **Buses and bus stops** — bustimes.org on the public site, built on UK government bus open data (OGL v3.0). A local copy uses England bus data from the Department for Transport. The trip is asked only if you tap Show next stops.
-- **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. The dots are guesses, not exact spots. Check the real board. UK only.
+- **Trains and station boards** — railinfo.uk, from Network Rail and National Rail. railinfo.uk does not state a licence of its own, so the credits below are the ones Network Rail and National Rail ask for. The dots are guesses, not exact spots. Check the real board. UK only.
 - **Paths and cycle routes** — OpenStreetMap footpaths, bridleways, cycleways, and signed networks for the area on screen.
 - **Places** — OpenStreetMap restaurants, cafes, pubs, museums, parks, and similar named spots for the area on screen. Opt-in. Tags can be wrong — not a guidebook.
 

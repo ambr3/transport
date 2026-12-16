@@ -310,10 +310,8 @@ function buildOverpassCycleRoutesQuery(south, west, north, east) {
   const bbox = overpassBbox(south, west, north, east);
   return `
 [out:json][timeout:25];
-relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox})->.routes;
-way(r.routes)(${bbox});
-out geom;
-.routes out tags;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox});
+out geom(${bbox});
 `.trim();
 }
 
@@ -332,10 +330,8 @@ function buildOverpassPathsQuery(south, west, north, east) {
   way["highway"="cycleway"](${bbox});
 );
 out geom;
-relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox})->.routes;
-way(r.routes)(${bbox});
-out geom;
-.routes out tags;
+relation["type"="route"]["route"="bicycle"]["network"~"^(icn|ncn|rcn|lcn)$"](${bbox});
+out geom(${bbox});
 `.trim();
 }
 
@@ -681,6 +677,7 @@ export function createWorkerHandler(deps = {}) {
     planes: { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 },
     trains: { body: null, fetchedAt: 0, backoffUntil: 0, dayKey: "", dayCount: 0 },
   };
+  let lastNominatimAt = 0;
   const inflight = {
     planes: null,
     trains: null,
@@ -879,7 +876,7 @@ export function createWorkerHandler(deps = {}) {
     authFails.set(key, recent);
   }
 
-  return async function handleRequest(request, env = {}) {
+  async function handleRequestInner(request, env = {}) {
     const url = new URL(request.url);
     const origin = request.headers.get("Origin") || "";
     const allowedOrigins = parseAllowedOrigins(env.ALLOWED_ORIGINS || "");
@@ -917,7 +914,7 @@ export function createWorkerHandler(deps = {}) {
     }
 
     if (url.pathname === "/api/auth") {
-      return jsonResponse({ ok: true, modes: ["plane", "train"] }, 200, cors);
+      return jsonResponse({ ok: true, modes: ["plane", "bus", "train"] }, 200, cors);
     }
 
     if (url.pathname === "/api/planes") {
@@ -1462,6 +1459,10 @@ export function createWorkerHandler(deps = {}) {
       if (q.length < 2) return jsonResponse({ ok: false, error: "Type at least 2 characters" }, 400, cors);
       if (q.length > 80) return jsonResponse({ ok: false, error: "Query too long" }, 400, cors);
       try {
+        // Nominatim asks for at most one request per second.
+        const gap = 1100 - (Date.now() - lastNominatimAt);
+        if (gap > 0) await new Promise((resolve) => setTimeout(resolve, gap));
+        lastNominatimAt = Date.now();
         let results = [];
         let source = "Nominatim";
         let lastFail = null;
@@ -1552,6 +1553,76 @@ export function createWorkerHandler(deps = {}) {
     }
 
     return jsonResponse({ ok: false, error: "Not found" }, 404, cors);
+  }
+
+  // Short shared cache for the lookups that call OpenStreetMap, Overpass and bustimes.org,
+  // so repeat views of the same area or stop do not hit those free services again.
+  const LOOKUP_TTL_SEC = [
+    [/^\/api\/paths$/, 300],
+    [/^\/api\/places$/, 300],
+    [/^\/api\/bus-stops$/, 120],
+    [/^\/api\/geocode$/, 3600],
+    [/^\/api\/bus-stop\/[^/]+\/times$/, 30],
+    [/^\/api\/bus-trip\/[^/]+$/, 30],
+  ];
+
+  function lookupTtl(pathname) {
+    for (const [re, ttl] of LOOKUP_TTL_SEC) if (re.test(pathname)) return ttl;
+    return 0;
+  }
+
+  function lookupCacheRequest(url) {
+    const params = [...url.searchParams.entries()]
+      .map(([k, v]) => [k, url.pathname === "/api/geocode" ? v.trim().replace(/\s+/g, " ").toLowerCase() : v])
+      .sort((a, b) => (a[0] + "=" + a[1]).localeCompare(b[0] + "=" + b[1]))
+      .map(([k, v]) => encodeURIComponent(k) + "=" + encodeURIComponent(v))
+      .join("&");
+    return new Request(`${CACHE_ORIGIN}/v1/lookup${url.pathname}?${params}`);
+  }
+
+  return async function handleRequest(request, env = {}) {
+    let url;
+    try {
+      url = new URL(request.url);
+    } catch {
+      return handleRequestInner(request, env);
+    }
+    const ttl = request.method === "GET" ? lookupTtl(url.pathname) : 0;
+    const cache = ttl ? getCache() : null;
+    if (!cache) return handleRequestInner(request, env);
+
+    const origin = request.headers.get("Origin") || "";
+    const allowed = parseAllowedOrigins(env.ALLOWED_ORIGINS || "");
+    const expected = typeof env.ACCESS_PASSPHRASE === "string" ? env.ACCESS_PASSPHRASE.trim() : "";
+    const provided = (request.headers.get("X-Access-Key") || "").trim();
+    const cacheReq = lookupCacheRequest(url);
+    // Only answer from the cache when the caller would pass the normal origin and passphrase checks.
+    if (origin && allowed.includes(origin) && expected && provided && (await constantTimeEqual(provided, expected))) {
+      try {
+        const hit = await cache.match(cacheReq);
+        if (hit) {
+          return new Response(await hit.text(), {
+            status: 200,
+            headers: { "Content-Type": "application/json; charset=utf-8", "X-Seclusa-Cache": "hit", ...buildCorsHeaders(origin, allowed) },
+          });
+        }
+      } catch {
+        /* fall through to the real lookup */
+      }
+    }
+    const resp = await handleRequestInner(request, env);
+    if (resp.status === 200) {
+      try {
+        const body = await resp.clone().text();
+        await cache.put(
+          cacheReq,
+          new Response(body, { status: 200, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${ttl}` } })
+        );
+      } catch {
+        /* caching is best-effort */
+      }
+    }
+    return resp;
   };
 }
 

@@ -2,17 +2,17 @@
 <html lang="en" data-theme="light" data-bg="grid">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Privacy-focused live planes worldwide, plus UK buses, trains, and paths.">
   <meta name="referrer" content="no-referrer">
   <meta name="color-scheme" content="light dark">
-  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: light)">
   <meta name="theme-color" content="#0a0a0a" media="(prefers-color-scheme: dark)">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.5.0">
+  <meta name="version" content="0.5.1">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(self), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -119,7 +119,7 @@
           </div>
           <p class="site-credits">
             <a href="LICENSE.txt">GPL-3.0</a>
-            · <span id="app-version">v0.5.0</span>
+            · <span id="app-version">v0.5.1</span>
             · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
             <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
               <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
@@ -154,7 +154,8 @@
             data-lpignore="true"
             data-bwignore="true"
             data-form-type="other"
-            role="searchbox"
+            role="combobox"
+            aria-haspopup="listbox"
             aria-autocomplete="list"
             aria-controls="search-results"
             aria-expanded="false"
@@ -442,7 +443,7 @@
       <article class="source-card">
         <div class="source-card-head">
           <strong>Trains and station boards — railinfo.uk</strong>
-          <span class="source-licence">Licence: OGL v3.0 · National Rail terms</span>
+          <span class="source-licence">Credit below · railinfo.uk states no licence</span>
         </div>
         <p class="source-desc">From Network Rail and National Rail. The dots are guesses, not exact spots. A station board tells them which station you chose. The app asks you first. Check the real board.</p>
         <p class="source-credit"><a href="https://www.nationalrail.co.uk/" rel="noopener noreferrer">Powered by National Rail Enquiries</a></p>
@@ -473,7 +474,7 @@
           <strong>Town search — Nominatim / Photon</strong>
           <span class="source-licence">Licence: ODbL 1.0</span>
         </div>
-        <p class="source-desc">Lookup place sends the typed name through the app helper to OpenStreetMap Nominatim, then to Photon (photon.komoot.io, also OpenStreetMap data) if needed. No GPS. Use it when the offline UK list does not have the town.</p>
+        <p class="source-desc">Lookup place sends the typed name through the app helper to OpenStreetMap Nominatim, then to Photon (photon.komoot.io, OpenStreetMap data, free to use fairly and may be throttled) if needed. No GPS. Use it when the offline UK list does not have the town.</p>
         <p class="source-credit"><a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a></p>
       </article>
     </div>
