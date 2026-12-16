@@ -13,6 +13,7 @@
   var KEY_PASSPHRASE = "seclusa.transport.passphrase";
   var KEY_VIEW = "seclusa.transport.view";
   var KEY_SETTINGS = "seclusa.transport.settings";
+  var KEY_TOUR = "seclusa.transport.tour";
   var KEY_SETTINGS_LEGACY = "seclusa.settings";
   var KEY_THEME = "ssc.pref_key_night_mode";
   var CACHE_PREFIX = "seclusa-transport-";
@@ -240,6 +241,14 @@
     return next;
   }
 
+  function getTourSeen() {
+    return readRaw(KEY_TOUR) === "1";
+  }
+
+  function setTourSeen() {
+    writeRaw(KEY_TOUR, "1");
+  }
+
   function cacheApi() {
     try {
       if (typeof caches !== "undefined" && caches && caches.keys) return caches;
@@ -273,6 +282,7 @@
     removeRaw(KEY_PASSPHRASE);
     removeRaw(KEY_VIEW);
     removeRaw(KEY_SETTINGS);
+    removeRaw(KEY_TOUR);
     clearAppCaches();
   }
 
@@ -289,6 +299,8 @@
     setSettings: setSettings,
     getTheme: getTheme,
     setTheme: setTheme,
+    getTourSeen: getTourSeen,
+    setTourSeen: setTourSeen,
     clearAll: clearAll
   };
 })();

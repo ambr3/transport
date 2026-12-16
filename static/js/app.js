@@ -141,6 +141,7 @@
     var pill = $("status-pill");
     var badge = $("source-badge");
     var sep = $("attr-sep");
+    renderDockBadges();
     var feedSummary = $("sources-feed-name");
     var liveControls = $("live-controls");
     var pauseBtn = $("btn-pause");
@@ -294,21 +295,39 @@
   function renderModeButtons() {
     var allOn = window.TransportSearch.isAllActive(state.modes);
     var anyVehicle = window.TransportSearch.activeModesList(state.modes).length > 0;
-    document.querySelectorAll(".layer-stack-btn[data-layer]").forEach(function (btn) {
+    document.querySelectorAll(".dock-btn[data-layer]").forEach(function (btn) {
       var layer = btn.getAttribute("data-layer");
       if (layer === "places") btn.setAttribute("aria-pressed", String(!!state.places));
       else if (layer === "paths") btn.setAttribute("aria-pressed", String(!!state.paths));
     });
-    document.querySelectorAll(".layer-stack-btn[data-mode]").forEach(function (btn) {
+    document.querySelectorAll(".dock-btn[data-mode]").forEach(function (btn) {
       var mode = btn.getAttribute("data-mode");
       var on = mode === "all" ? allOn : !!state.modes[mode];
       btn.setAttribute("aria-pressed", String(on));
     });
-    var layersBtn = $("btn-layers");
-    if (layersBtn) {
-      var anyOn = allOn || anyVehicle || !!state.paths || !!state.places;
-      layersBtn.classList.toggle("is-active", anyOn);
+    renderDockBadges();
+  }
+
+  // Live count chips on the dock. Hidden while a layer is off or has nothing yet.
+  function setDockBadge(key, on, count) {
+    var el = document.querySelector('.dock-badge[data-badge="' + key + '"]');
+    if (!el) return;
+    var show = !!on && typeof count === "number" && count > 0;
+    el.hidden = !show;
+    if (show) el.textContent = count > 999 ? "999+" : String(count);
+  }
+
+  function renderDockBadges() {
+    var counts = { plane: 0, bus: 0, train: 0 };
+    for (var i = 0; i < state.vehicles.length; i++) {
+      var t = state.vehicles[i].type;
+      if (counts[t] !== undefined) counts[t] += 1;
     }
+    setDockBadge("plane", state.modes.plane, counts.plane);
+    setDockBadge("bus", state.modes.bus, counts.bus);
+    setDockBadge("train", state.modes.train, counts.train);
+    setDockBadge("paths", state.paths, state.pathFeatures ? state.pathFeatures.length : 0);
+    setDockBadge("places", state.places, state.placeFeatures ? state.placeFeatures.length : 0);
   }
 
   function clearHudPopoverPlacement(card) {
@@ -340,7 +359,7 @@
     var fabRight = fabRect.right + viewLeft;
     var fabTop = fabRect.top + viewTop;
     var fabBottom = fabRect.bottom + viewTop;
-    var preferRight = !!(fab.closest && fab.closest(".layers-float"));
+    var preferRight = false;
 
     card.style.position = "fixed";
     card.style.zIndex = "40";
@@ -370,45 +389,29 @@
   }
 
   function syncOpenHudPopovers() {
-    var layers = $("layers-card");
     var menu = $("menu-card");
-    if (layers && !layers.hidden) placeHudPopover(layers, $("btn-layers"));
     if (menu && !menu.hidden) placeHudPopover(menu, $("btn-menu"));
   }
 
   function closeHudPopovers() {
-    var layers = $("layers-card");
     var menu = $("menu-card");
-    var layersBtn = $("btn-layers");
     var menuBtn = $("btn-menu");
-    if (layers) {
-      layers.hidden = true;
-      clearHudPopoverPlacement(layers);
-    }
     if (menu) {
       menu.hidden = true;
       clearHudPopoverPlacement(menu);
     }
-    if (layersBtn) layersBtn.setAttribute("aria-expanded", "false");
     if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
   }
 
   function toggleHudPopover(which) {
-    var layers = $("layers-card");
     var menu = $("menu-card");
-    var layersBtn = $("btn-layers");
     var menuBtn = $("btn-menu");
-    if (!layers || !menu) return;
-    var openLayers = which === "layers" && layers.hidden;
+    if (!menu) return;
     var openMenu = which === "menu" && menu.hidden;
-    layers.hidden = !openLayers;
     menu.hidden = !openMenu;
-    if (!openLayers) clearHudPopoverPlacement(layers);
     if (!openMenu) clearHudPopoverPlacement(menu);
-    if (layersBtn) layersBtn.setAttribute("aria-expanded", String(openLayers));
     if (menuBtn) menuBtn.setAttribute("aria-expanded", String(openMenu));
-    if (openLayers || openMenu) closeSearchDropdown();
-    if (openLayers) placeHudPopover(layers, layersBtn);
+    if (openMenu) closeSearchDropdown();
     if (openMenu) placeHudPopover(menu, menuBtn);
   }
 
@@ -2153,6 +2156,22 @@
     }
   }
 
+  // Shimmering placeholder rows while a board loads (replaced by renderBoardRows).
+  function renderBoardSkeleton() {
+    var list = $("board-list");
+    if (!list) return;
+    list.replaceChildren();
+    var wrap = document.createElement("div");
+    wrap.className = "skeleton-list";
+    wrap.setAttribute("aria-hidden", "true");
+    for (var i = 0; i < 5; i++) {
+      var row = document.createElement("span");
+      row.className = "skeleton";
+      wrap.appendChild(row);
+    }
+    list.appendChild(wrap);
+  }
+
   function renderBoardRows(board) {
     var list = $("board-list");
     if (!list) return;
@@ -2244,6 +2263,7 @@
     boardState.loading = true;
     paintBoardChrome();
     setBoardStatus("Loading…");
+    renderBoardSkeleton();
     var Boards = window.TransportBoards;
     var req;
     if (boardState.type === "train") {
@@ -2833,8 +2853,8 @@
       obs.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
     }
 
-    // Layer stack toggles (Paths / Places independent of vehicle modes)
-    document.querySelectorAll(".layer-stack-btn[data-layer]").forEach(function (btn) {
+    // Dock toggles (Paths / Places independent of vehicle modes)
+    document.querySelectorAll(".dock-btn[data-layer]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (state.locked) return;
         var layer = btn.getAttribute("data-layer");
@@ -2842,7 +2862,7 @@
         else if (layer === "places") setPlacesEnabled(!state.places);
       });
     });
-    document.querySelectorAll(".layer-stack-btn[data-mode]").forEach(function (btn) {
+    document.querySelectorAll(".dock-btn[data-mode]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         if (state.locked) return;
         setModes(window.TransportSearch.toggleMode(state.modes, btn.getAttribute("data-mode")));
@@ -2949,11 +2969,7 @@
       }
     });
 
-    // Layers card, hamburger menu, Theme / Sources / Lock
-    $("btn-layers").addEventListener("click", function (ev) {
-      ev.stopPropagation();
-      toggleHudPopover("layers");
-    });
+    // Hamburger menu, Theme / Sources / Lock
     $("btn-menu").addEventListener("click", function (ev) {
       ev.stopPropagation();
       toggleHudPopover("menu");
@@ -2974,11 +2990,9 @@
     document.addEventListener("click", function (ev) {
       var search = $("hud-card");
       var menu = $("menu-float");
-      var layers = $("layers-float");
       var inSearch = search && search.contains(ev.target);
       var inMenu = menu && menu.contains(ev.target);
-      var inLayers = layers && layers.contains(ev.target);
-      if (!inSearch && !inMenu && !inLayers) closeHudPopovers();
+      if (!inSearch && !inMenu) closeHudPopovers();
     });
 
     var gateThemeBtn = $("btn-gate-theme");
@@ -3044,7 +3058,7 @@
       if (ev.key !== "Escape") return;
       if (state.openSheetId) {
         closeSheets();
-      } else if (($("layers-card") && !$("layers-card").hidden) || ($("menu-card") && !$("menu-card").hidden)) {
+      } else if (($("menu-card") && !$("menu-card").hidden)) {
         closeHudPopovers();
       } else if (state.selectedId) {
         selectVehicle(null);

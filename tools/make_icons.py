@@ -4,7 +4,7 @@
     python3 tools/make_icons.py
 
 The drawings live in static/icons/icon.svg and static/icons/icon-maskable.svg
-(white field, black mark). This script only refreshes the PNGs from those
+(dark field, white pin, orange route). This script only refreshes the PNGs from those
 files. It does not replace the SVGs.
 
 Needs ImageMagick (`magick`) on PATH.

@@ -12,7 +12,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-title" content="Seclusa Transport">
-  <meta name="version" content="0.3.10">
+  <meta name="version" content="0.4.0">
 
   <!-- Permissions-Policy enforced by proxy/server.py headers; mirrored here for clarity. -->
   <meta http-equiv="Permissions-Policy" content="camera=(), microphone=(), geolocation=(), payment=(), usb=(), interest-cohort=(), browsing-topics=()">
@@ -32,6 +32,7 @@
   <script src="static/js/theme-boot.js"></script>
   <link rel="stylesheet" href="static/css/seclusa-base.css">
   <link rel="stylesheet" href="static/css/app.css">
+  <link rel="stylesheet" href="static/css/pro.css">
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="favicon.ico" sizes="any">
   <link rel="icon" href="static/icons/icon.svg" type="image/svg+xml">
@@ -41,6 +42,12 @@
   <link rel="apple-touch-icon" sizes="180x180" href="static/icons/apple-touch-icon.png">
 </head>
 <body class="map-page">
+
+<div class="splash" id="splash" aria-hidden="true">
+  <img class="splash-mark" src="static/icons/icon.svg" width="104" height="104" alt="">
+  <p class="splash-name">Seclusa Transport</p>
+  <div class="splash-bar"></div>
+</div>
 
 <div class="app-shell">
   <!-- Full-viewport OpenStreetMap slippy-tile + Canvas vehicle map -->
@@ -55,7 +62,7 @@
     <canvas class="map-vehicles" id="map-vehicles" aria-hidden="true"></canvas>
   </div>
 
-  <!-- Top floating HUD: menu left, search centre, layers right -->
+  <!-- Top floating HUD: menu left, search, status chip -->
   <header class="hud-top">
     <div class="hud-row">
       <div class="menu-float" id="menu-float">
@@ -109,6 +116,21 @@
               hidden
             >Lock</button>
           </div>
+          <p class="site-credits">
+            <a href="LICENSE.txt">GPL-3.0</a>
+            · <span id="app-version">v0.4.0</span>
+            · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
+            <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
+              <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
+              <g clip-path="url(#footer-uk-clip)">
+                <rect width="60" height="30" fill="#012169" />
+                <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6" />
+                <path d="M0,0 L60,30 M60,0 L0,30" stroke="#C8102E" stroke-width="4" />
+                <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10" />
+                <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6" />
+              </g>
+            </svg>
+          </p>
         </div>
       </div>
 
@@ -140,68 +162,19 @@
           <div class="search-dropdown" id="search-results" role="listbox" aria-label="Search results" hidden></div>
         </div>
       </div>
-
-      <div class="layers-float" id="layers-float">
-        <button
-          type="button"
-          class="layers-fab"
-          id="btn-layers"
-          aria-label="Map layers"
-          aria-haspopup="true"
-          aria-controls="layers-card"
-          aria-expanded="false"
-          title="Map layers"
-        >
-          <svg class="layers-icon" viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" focusable="false">
-            <path d="M12 3.2 21 8l-9 4.8L3 8l9-4.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-            <path d="M3 12.2 12 17l9-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-            <path d="M3 16.2 12 21l9-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-        </button>
-        <div class="hud-popover layers-popover" id="layers-card" hidden>
-          <p class="hud-popover-title">Map layers</p>
-          <div class="layer-stack" role="group" aria-label="Map layers">
-            <button
-              type="button"
-              class="layer-stack-btn layer-stack-btn--places"
-              data-layer="places"
-              aria-pressed="false"
-              title="Restaurants, cafes, pubs, museums, and parks from OpenStreetMap"
-            >
-              <span class="mode-dot mode-dot--places" aria-hidden="true"></span>Places
-            </button>
-            <button type="button" class="layer-stack-btn layer-stack-btn--plane" data-mode="plane" aria-pressed="false">
-              <span class="mode-dot mode-dot--plane" aria-hidden="true"></span>Plane
-            </button>
-            <button type="button" class="layer-stack-btn layer-stack-btn--bus" data-mode="bus" aria-pressed="false">
-              <span class="mode-dot mode-dot--bus" aria-hidden="true"></span>Bus
-            </button>
-            <button type="button" class="layer-stack-btn layer-stack-btn--train" data-mode="train" aria-pressed="false">
-              <span class="mode-dot mode-dot--train" aria-hidden="true"></span>Train
-            </button>
-            <button
-              type="button"
-              class="layer-stack-btn layer-stack-btn--paths"
-              data-layer="paths"
-              aria-pressed="false"
-              title="Public footpaths, bridleways, byways, and cycle routes from OpenStreetMap"
-            >
-              <span class="mode-dot mode-dot--paths" aria-hidden="true"></span>Paths
-            </button>
-            <button type="button" class="layer-stack-btn layer-stack-btn--all" data-mode="all" aria-pressed="false">
-              All vehicles
-            </button>
-          </div>
-          <div class="live-controls" id="live-controls" hidden>
-            <button type="button" class="mini-btn" id="btn-refresh" title="Refresh now">Refresh</button>
-            <button type="button" class="mini-btn" id="btn-pause" aria-pressed="false" title="Pause or resume updates">Pause</button>
-          </div>
-        </div>
-      </div>
     </div>
 
-    <div class="status-pill" id="status-pill" role="status" aria-live="polite">
-      Map only · search towns — or turn on Plane, Bus, Train, Paths, Places
+    <div class="status-row">
+      <div class="status-pill is-idle" id="status-pill" role="status" aria-live="polite">
+        Map only · search towns — or turn on Plane, Bus, Train, Paths, Places
+      </div>
+      <div class="live-controls" id="live-controls" hidden>
+        <button type="button" class="chip-btn" id="btn-refresh" title="Refresh now">
+          <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.4-5.7M20 4v5h-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>Refresh</span>
+        </button>
+        <button type="button" class="chip-btn" id="btn-pause" aria-pressed="false" title="Pause or resume updates">Pause</button>
+      </div>
     </div>
     <div class="paths-legend" id="paths-legend" hidden aria-label="Paths legend"></div>
     <div class="places-legend" id="places-legend" hidden aria-label="Places legend"></div>
@@ -214,74 +187,107 @@
     <button type="button" class="map-ctrl-btn map-ctrl-btn--text" id="btn-reset-uk" aria-label="Reset map to United Kingdom" title="Reset to UK (0)">UK</button>
   </div>
 
-  <!-- Vehicle detail card (opens when a plane, bus, or train is selected) -->
-  <aside
-    class="vehicle-card"
-    id="vehicle-card"
-    aria-label="Selected transport details"
-    aria-live="polite"
-    hidden
-  >
-    <div class="card-head">
-      <div class="card-head-main">
-        <span class="card-mode-badge" id="card-mode-badge">Plane</span>
-        <div class="card-titles">
-          <h2 class="card-title" id="card-title">—</h2>
-          <p class="card-subtitle" id="card-subtitle"></p>
+  <div class="bottom-stack">
+    <!-- Detail bottom sheet (opens when a plane, bus, train, or place is selected) -->
+    <aside
+      class="vehicle-card"
+      id="vehicle-card"
+      aria-label="Selected transport details"
+      aria-live="polite"
+      data-size="peek"
+      hidden
+    >
+      <button type="button" class="sheet-grip" id="card-grip" aria-label="Expand or collapse details" aria-expanded="false">
+        <span class="sheet-grip-bar" aria-hidden="true"></span>
+      </button>
+      <div class="card-head">
+        <div class="card-head-main">
+          <span class="card-mode-badge" id="card-mode-badge">Plane</span>
+          <div class="card-titles">
+            <h2 class="card-title" id="card-title">—</h2>
+            <p class="card-subtitle" id="card-subtitle"></p>
+          </div>
         </div>
+        <button type="button" class="card-close" id="btn-card-close" aria-label="Close details">×</button>
       </div>
-      <button type="button" class="card-close" id="btn-card-close" aria-label="Close vehicle card">×</button>
-    </div>
 
-    <p class="card-notice" id="card-notice" hidden></p>
+      <p class="card-notice" id="card-notice" hidden></p>
 
-    <dl class="card-fields" id="card-fields"></dl>
-
-    <div class="card-meta">
-      <div class="card-meta-row">
-        <span class="card-meta-label">Position</span>
-        <span class="card-meta-value" id="card-coords">—</span>
+      <div class="card-tabs" id="card-tabs" role="tablist" aria-label="Detail sections">
+        <button type="button" class="card-tab" role="tab" id="card-tab-overview" data-card-tab="overview" aria-selected="true" aria-controls="card-panel-overview">Overview</button>
+        <button type="button" class="card-tab" role="tab" id="card-tab-source" data-card-tab="source" aria-selected="false" aria-controls="card-panel-source">Source</button>
       </div>
-      <div class="card-meta-row">
-        <span class="card-meta-label">Updated</span>
-        <span class="card-meta-value" id="card-updated">—</span>
-      </div>
-      <div class="card-meta-row">
-        <span class="card-meta-label">Source</span>
-        <span class="card-meta-value" id="card-source">—</span>
-      </div>
-    </div>
-    <p class="card-credit" id="card-credit"></p>
 
-    <div class="card-actions">
-      <button type="button" class="btn" id="btn-follow" aria-pressed="false">Follow</button>
-      <button type="button" class="btn" id="btn-recentre">Recentre</button>
-    </div>
-  </aside>
+      <div class="card-panel" id="card-panel-overview" role="tabpanel" aria-labelledby="card-tab-overview">
+        <dl class="card-fields" id="card-fields"></dl>
+      </div>
 
-  <!-- Footer: GPL-3.0 + version + Made with love, and map/data attribution -->
-  <footer class="map-footer" aria-label="App licence and map attribution">
-    <p class="footer-pill site-credits">
-      <a href="LICENSE.txt">GPL-3.0</a>
-      · <span id="app-version">v0.3.10</span>
-      · Made with <span class="heart" role="img" aria-label="love">&#10084;&#65039;</span>
-      <svg class="flag" width="24" height="12" viewBox="0 0 60 30" role="img" aria-label="United Kingdom">
-        <clipPath id="footer-uk-clip"><rect width="60" height="30" /></clipPath>
-        <g clip-path="url(#footer-uk-clip)">
-          <rect width="60" height="30" fill="#012169" />
-          <path d="M0,0 L60,30 M60,0 L0,30" stroke="#fff" stroke-width="6" />
-          <path d="M0,0 L60,30 M60,0 L0,30" stroke="#C8102E" stroke-width="4" />
-          <path d="M30,0 V30 M0,15 H60" stroke="#fff" stroke-width="10" />
-          <path d="M30,0 V30 M0,15 H60" stroke="#C8102E" stroke-width="6" />
-        </g>
-      </svg>
-    </p>
-    <p class="footer-pill attribution" aria-label="Map and data sources">
-      <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a>
-      <span class="attr-sep" id="attr-sep" hidden>·</span>
-      <span id="source-badge" hidden></span>
-    </p>
-  </footer>
+      <div class="card-panel" id="card-panel-source" role="tabpanel" aria-labelledby="card-tab-source" hidden>
+        <div class="card-meta">
+          <div class="card-meta-row">
+            <span class="card-meta-label">Position</span>
+            <span class="card-meta-value" id="card-coords">—</span>
+          </div>
+          <div class="card-meta-row">
+            <span class="card-meta-label">Updated</span>
+            <span class="card-meta-value" id="card-updated">—</span>
+          </div>
+          <div class="card-meta-row">
+            <span class="card-meta-label">Source</span>
+            <span class="card-meta-value" id="card-source">—</span>
+          </div>
+        </div>
+        <p class="card-credit" id="card-credit"></p>
+      </div>
+
+      <div class="card-actions">
+        <button type="button" class="btn" id="btn-follow" aria-pressed="false">Follow</button>
+        <button type="button" class="btn" id="btn-recentre">Recentre</button>
+      </div>
+    </aside>
+
+    <!-- Bottom dock: layer toggles with live count badges -->
+    <nav class="dock" id="dock" aria-label="Map layers">
+      <button type="button" class="dock-btn dock-btn--places" data-layer="places" aria-pressed="false" title="Restaurants, cafes, pubs, museums, and parks from OpenStreetMap">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 21s-6.5-5.7-6.5-11a6.5 6.5 0 0 1 13 0c0 5.3-6.5 11-6.5 11Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="10" r="2.4" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+        <span class="dock-label">Places</span>
+        <span class="dock-badge" data-badge="places" hidden></span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--plane" data-mode="plane" aria-pressed="false">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 15.5v-1.7L13.5 9V4.2a1.5 1.5 0 0 0-3 0V9L3 13.8v1.7l7.5-2.2v4.1l-2 1.5V20l3.5-1 3.5 1v-1.1l-2-1.5v-4.1Z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+        <span class="dock-label">Plane</span>
+        <span class="dock-badge" data-badge="plane" hidden></span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--bus" data-mode="bus" aria-pressed="false">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4.5" y="4" width="15" height="13" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4.5 11h15M7 20v-3M17 20v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="8.5" cy="14" r="0.9" fill="currentColor"/><circle cx="15.5" cy="14" r="0.9" fill="currentColor"/></svg>
+        <span class="dock-label">Bus</span>
+        <span class="dock-badge" data-badge="bus" hidden></span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--train" data-mode="train" aria-pressed="false">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="5.5" y="3.5" width="13" height="14" rx="3.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11h13M8 21l2-3.5M16 21l-2-3.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="9" cy="14" r="0.9" fill="currentColor"/><circle cx="15" cy="14" r="0.9" fill="currentColor"/></svg>
+        <span class="dock-label">Train</span>
+        <span class="dock-badge" data-badge="train" hidden></span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--paths" data-layer="paths" aria-pressed="false" title="Public footpaths, bridleways, byways, and cycle routes from OpenStreetMap">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 20c0-5 12-3 12-9S8 8 8 4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="1 3.4"/><circle cx="6" cy="20" r="1.6" fill="currentColor"/><circle cx="8" cy="4" r="1.6" fill="currentColor"/></svg>
+        <span class="dock-label">Paths</span>
+        <span class="dock-badge" data-badge="paths" hidden></span>
+      </button>
+      <button type="button" class="dock-btn dock-btn--all" data-mode="all" aria-pressed="false" title="Plane, bus, and train together">
+        <svg class="dock-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 3.2 21 8l-9 4.8L3 8l9-4.8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M3 12.2 12 17l9-4.8M3 16.2 12 21l9-4.8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        <span class="dock-label">All</span>
+      </button>
+    </nav>
+
+    <!-- Footer: map/data attribution (licence + version live in the Menu) -->
+    <footer class="map-footer" aria-label="App licence and map attribution">
+      <p class="footer-pill attribution" aria-label="Map and data sources">
+        <a href="https://www.openstreetmap.org/copyright" rel="noopener noreferrer">© OpenStreetMap contributors</a>
+        <span class="attr-sep" id="attr-sep" hidden>·</span>
+        <span id="source-badge" hidden></span>
+      </p>
+    </footer>
+  </div>
 </div>
 
 <!-- Scrim & modal sheets -->
@@ -502,6 +508,61 @@
   </div>
 </section>
 
+<!-- First-run tour (shown once; remembered on this device only) -->
+<section class="tour" id="tour" role="dialog" aria-modal="true" aria-labelledby="tour-title-1" hidden>
+  <div class="tour-card">
+    <div class="tour-step" data-tour-step="1">
+      <div class="tour-art">
+        <svg viewBox="0 0 280 120" role="img" aria-label="Dock with Places, Plane, Bus, Train and Paths buttons">
+          <rect x="20" y="40" width="240" height="56" rx="28" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="2"/>
+          <circle cx="62" cy="68" r="16" fill="#ea580c"/>
+          <circle cx="106" cy="68" r="16" fill="#0b5cab"/>
+          <circle cx="150" cy="68" r="16" fill="#b45309"/>
+          <circle cx="194" cy="68" r="16" fill="#157347"/>
+          <circle cx="238" cy="68" r="16" fill="#0f766e"/>
+          <rect x="110" y="40" width="26" height="16" rx="8" fill="currentColor"/>
+        </svg>
+      </div>
+      <h2 class="tour-title" id="tour-title-1">Switch layers on</h2>
+      <p class="tour-text">The map starts clean. Tap Plane, Bus, Train, Paths or Places in the dock to see them. Counts show what is in view.</p>
+    </div>
+    <div class="tour-step" data-tour-step="2" hidden>
+      <div class="tour-art">
+        <svg viewBox="0 0 280 120" role="img" aria-label="A detail sheet sliding up from the bottom">
+          <circle cx="140" cy="34" r="9" fill="#0b5cab"/>
+          <circle cx="140" cy="34" r="18" fill="none" stroke="#0b5cab" stroke-opacity="0.5" stroke-width="2"/>
+          <rect x="30" y="62" width="220" height="74" rx="22" fill="none" stroke="currentColor" stroke-opacity="0.35" stroke-width="2"/>
+          <rect x="120" y="70" width="40" height="5" rx="3" fill="currentColor" fill-opacity="0.4"/>
+          <rect x="46" y="86" width="74" height="14" rx="7" fill="currentColor" fill-opacity="0.8"/>
+          <rect x="46" y="106" width="52" height="8" rx="4" fill="currentColor" fill-opacity="0.35"/>
+        </svg>
+      </div>
+      <h2 class="tour-title" id="tour-title-2">Tap for details</h2>
+      <p class="tour-text">Tap a plane, bus, train or place. A sheet slides up. Drag the handle to open it wider, or tap the cross to close.</p>
+    </div>
+    <div class="tour-step" data-tour-step="3" hidden>
+      <div class="tour-art">
+        <svg viewBox="0 0 280 120" role="img" aria-label="A padlock">
+          <rect x="102" y="54" width="76" height="52" rx="14" fill="none" stroke="currentColor" stroke-width="4"/>
+          <path d="M116 54V42a24 24 0 0 1 48 0v12" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round"/>
+          <circle cx="140" cy="80" r="6" fill="#c45e12"/>
+        </svg>
+      </div>
+      <h2 class="tour-title" id="tour-title-3">Private by design</h2>
+      <p class="tour-text">No account, no tracking, no GPS. A layer only asks the internet after you turn it on. Information only, not navigation.</p>
+    </div>
+    <div class="tour-foot">
+      <div class="tour-dots" aria-hidden="true">
+        <span class="tour-dot is-on"></span><span class="tour-dot"></span><span class="tour-dot"></span>
+      </div>
+      <div class="tour-actions">
+        <button type="button" class="btn" id="tour-skip">Skip</button>
+        <button type="button" class="btn btn--accent" id="tour-next">Next</button>
+      </div>
+    </div>
+  </div>
+</section>
+
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
 <script src="static/js/store.js"></script>
@@ -515,5 +576,6 @@
 <script src="static/js/search.js"></script>
 <script src="static/js/map.js"></script>
 <script src="static/js/app.js"></script>
+<script src="static/js/ui.js"></script>
 </body>
 </html>

@@ -260,16 +260,47 @@
       return !!(v && v.type === "plane" && v.fields && v.fields.altitudeFt === "ground");
     }
 
+    // Soft drop shadow under markers; switched off for very dense maps (cost).
+    var softShadows = true;
+
+    function shadowOn(ctx) {
+      if (!softShadows) return;
+      ctx.shadowColor = palette.dark ? "rgba(0,0,0,0.7)" : "rgba(15,23,42,0.38)";
+      ctx.shadowBlur = 7;
+      ctx.shadowOffsetY = 2;
+    }
+
+    function shadowOff(ctx) {
+      ctx.shadowColor = "transparent";
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
+    }
+
+    // Selected marker: soft glow disc, a steady ring, and a ripple that expands and fades.
     function drawSelectRing(ctx, radius) {
-      var breathe = 0;
-      if (!reduceMotion) {
-        breathe = Math.sin(Date.now() / 520) * 2.1;
-      }
+      var wave = 0.35;
+      if (!reduceMotion) wave = (Date.now() % 1700) / 1700;
+      var breathe = reduceMotion ? 0 : Math.sin(Date.now() / 520) * 1.2;
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0, 0, radius + 2 + breathe, 0, Math.PI * 2);
+      ctx.globalAlpha = 0.14;
+      ctx.fillStyle = palette.selectRing;
+      ctx.fill();
+      ctx.globalAlpha = 1;
       ctx.beginPath();
       ctx.arc(0, 0, radius + breathe, 0, Math.PI * 2);
       ctx.strokeStyle = palette.selectRing;
-      ctx.lineWidth = 3.2;
+      ctx.lineWidth = 2.6;
       ctx.stroke();
+      if (!reduceMotion) {
+        ctx.beginPath();
+        ctx.arc(0, 0, radius + wave * 16, 0, Math.PI * 2);
+        ctx.globalAlpha = (1 - wave) * 0.5;
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
+      ctx.restore();
     }
 
     function drawPlaneMarker(ctx, x, y, headingDeg, isSelected, isHovered, showTick) {
@@ -307,9 +338,11 @@
       ctx.lineTo(-11, 1);
       ctx.lineTo(-1.6, -4);
       ctx.closePath();
+      shadowOn(ctx);
       ctx.lineWidth = 3;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
+      shadowOff(ctx);
       ctx.fillStyle = palette.plane;
       ctx.fill();
       ctx.restore();
@@ -340,9 +373,11 @@
 
       if (isSelected) drawSelectRing(ctx, Math.max(w, h) / 2 + 7);
 
-      roundRect(ctx, -w / 2, -h / 2, w, h, 6);
+      roundRect(ctx, -w / 2, -h / 2, w, h, h / 2.2);
+      shadowOn(ctx);
       ctx.fillStyle = palette.bus;
       ctx.fill();
+      shadowOff(ctx);
       ctx.lineWidth = 2.6;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
@@ -389,9 +424,11 @@
         // Symmetric rail badge when timing-point feed has no compass heading.
         roundRect(ctx, -r * 0.82, -r * 0.82, r * 1.64, r * 1.64, 4);
       }
+      shadowOn(ctx);
       ctx.lineWidth = 3;
       ctx.strokeStyle = palette.halo;
       ctx.stroke();
+      shadowOff(ctx);
       ctx.fillStyle = palette.train;
       ctx.fill();
 
@@ -514,10 +551,19 @@
       }).length > 1;
       vehCtx.save();
       vehCtx.translate(item.x, item.y);
+      var clusterColour = modeColour(dominantMode(item.modes));
+      vehCtx.beginPath();
+      vehCtx.arc(0, 0, r + 7, 0, Math.PI * 2);
+      vehCtx.globalAlpha = isHovered ? 0.3 : 0.2;
+      vehCtx.fillStyle = clusterColour;
+      vehCtx.fill();
+      vehCtx.globalAlpha = 1;
       vehCtx.beginPath();
       vehCtx.arc(0, 0, r, 0, Math.PI * 2);
-      vehCtx.fillStyle = modeColour(dominantMode(item.modes));
+      shadowOn(vehCtx);
+      vehCtx.fillStyle = clusterColour;
       vehCtx.fill();
+      shadowOff(vehCtx);
       vehCtx.lineWidth = 3;
       vehCtx.strokeStyle = palette.halo;
       vehCtx.stroke();
@@ -596,14 +642,29 @@
       var pos = Geo.latLonToScreen(place.lat, place.lon, view, width, height);
       if (pos.x < -24 || pos.x > width + 24 || pos.y < -24 || pos.y > height + 24) return;
       var r = isSelected || isHovered ? 7 : 5.5;
+      var pinColour = placeColour(place.kind);
+      if (isSelected && !reduceMotion) {
+        var wave = (Date.now() % 1700) / 1700;
+        vehCtx.beginPath();
+        vehCtx.arc(pos.x, pos.y, r + 4 + wave * 16, 0, Math.PI * 2);
+        vehCtx.globalAlpha = (1 - wave) * 0.45;
+        vehCtx.lineWidth = 2;
+        vehCtx.strokeStyle = pinColour;
+        vehCtx.stroke();
+        vehCtx.globalAlpha = 1;
+      }
       vehCtx.beginPath();
-      vehCtx.arc(pos.x, pos.y, r + 1.5, 0, Math.PI * 2);
-      vehCtx.fillStyle = "rgba(15, 23, 42, 0.35)";
+      vehCtx.arc(pos.x, pos.y, r + 4, 0, Math.PI * 2);
+      vehCtx.globalAlpha = isSelected || isHovered ? 0.32 : 0.2;
+      vehCtx.fillStyle = pinColour;
       vehCtx.fill();
+      vehCtx.globalAlpha = 1;
       vehCtx.beginPath();
       vehCtx.arc(pos.x, pos.y, r, 0, Math.PI * 2);
-      vehCtx.fillStyle = placeColour(place.kind);
+      shadowOn(vehCtx);
+      vehCtx.fillStyle = pinColour;
       vehCtx.fill();
+      shadowOff(vehCtx);
       vehCtx.lineWidth = isSelected ? 2.2 : 1.2;
       vehCtx.strokeStyle = "#ffffff";
       vehCtx.stroke();
@@ -649,6 +710,7 @@
     function drawVehicles() {
       vehCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
       vehCtx.clearRect(0, 0, width, height);
+      softShadows = vehicles.length + placeFeatures.length <= 220;
       drawPaths();
       drawPlaces();
       if (!vehicles.length) return;
@@ -694,10 +756,10 @@
     }
 
     function syncPulse() {
-      var want = !!(selectedId && !reduceMotion);
+      var want = !!((selectedId || selectedPlaceId) && !reduceMotion);
       if (want && !pulseTimer) {
         pulseTimer = root.setInterval(function () {
-          if (!selectedId || reduceMotion) {
+          if ((!selectedId && !selectedPlaceId) || reduceMotion) {
             root.clearInterval(pulseTimer);
             pulseTimer = null;
             return;
@@ -755,6 +817,7 @@
     }
 
     function onPointerDown(ev) {
+      cancelFly();
       if (ev.button !== 0 && ev.pointerType === "mouse") return;
       vehicleCanvas.setPointerCapture(ev.pointerId);
       var pt = canvasPoint(ev);
@@ -844,6 +907,7 @@
     }
 
     function onWheel(ev) {
+      cancelFly();
       ev.preventDefault();
       onUserGesture();
       var pt = canvasPoint(ev);
@@ -887,6 +951,7 @@
     }
 
     function panBy(dx, dy) {
+      cancelFly();
       onUserGesture();
       var center = Geo.latLonToWorld(view.lat, view.lon, view.zoom);
       var next = Geo.worldToLatLon(center.x + dx, center.y + dy, view.zoom);
@@ -896,6 +961,7 @@
     }
 
     function zoomBy(delta) {
+      cancelFly();
       onUserGesture();
       var nextZ = Geo.clampZoom(Math.round(view.zoom + delta));
       view = Geo.zoomAroundPoint(view, width, height, nextZ, width / 2, height / 2);
@@ -910,14 +976,62 @@
         zoom: typeof zoom === "number" ? Geo.clampZoom(zoom) : view.zoom
       };
       var same = next.lat === view.lat && next.lon === view.lon && next.zoom === view.zoom;
-      view = next;
-      scheduleDraw();
+      cancelFly();
       if (same) return;
       if (silent) {
+        view = next;
+        scheduleDraw();
         onViewRemember(getView());
         return;
       }
-      notifyViewChanged(true);
+      if (reduceMotion) {
+        view = next;
+        scheduleDraw();
+        notifyViewChanged(true);
+        return;
+      }
+      animateTo(next);
+    }
+
+    // Eased glide to a new view (ease-in-out cubic). Any touch, wheel, key, or
+    // button press cancels it and keeps the current frame.
+    var flyRaf = 0;
+
+    function cancelFly() {
+      if (flyRaf) {
+        root.cancelAnimationFrame(flyRaf);
+        flyRaf = 0;
+      }
+    }
+
+    function animateTo(next) {
+      var from = { lat: view.lat, lon: view.lon, zoom: view.zoom };
+      var dLon = next.lon - from.lon;
+      if (dLon > 180) dLon -= 360;
+      else if (dLon < -180) dLon += 360;
+      var span = Math.abs(next.lat - from.lat) + Math.abs(dLon) + Math.abs(next.zoom - from.zoom) * 4;
+      var duration = Math.max(280, Math.min(720, 280 + span * 6));
+      var t0 = root.performance && root.performance.now ? root.performance.now() : Date.now();
+
+      function frame(now) {
+        var t = Math.min(1, (now - t0) / duration);
+        var e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+        if (t >= 1) {
+          flyRaf = 0;
+          view = next;
+          scheduleDraw();
+          notifyViewChanged(true);
+          return;
+        }
+        view = {
+          lat: from.lat + (next.lat - from.lat) * e,
+          lon: Geo.wrapLon(from.lon + dLon * e),
+          zoom: from.zoom + (next.zoom - from.zoom) * e
+        };
+        scheduleDraw();
+        flyRaf = root.requestAnimationFrame(frame);
+      }
+      flyRaf = root.requestAnimationFrame(frame);
     }
 
     function resetUK() {
@@ -957,6 +1071,7 @@
 
     function setSelectedPlaceId(id) {
       selectedPlaceId = id || null;
+      syncPulse();
       scheduleDraw();
     }
 

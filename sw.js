@@ -8,7 +8,7 @@
  *   - Scoped strictly to `seclusa-transport-` cache prefix.
  */
 
-const VERSION = "0.3.10";
+const VERSION = "0.4.0";
 const CACHE_PREFIX = "seclusa-transport-";
 const CACHE = `${CACHE_PREFIX}v${VERSION}`;
 
@@ -21,6 +21,7 @@ const PRECACHE = [
   "./favicon.ico",
   "./static/css/seclusa-base.css",
   "./static/css/app.css",
+  "./static/css/pro.css",
   "./static/js/theme-boot.js",
   "./static/js/theme.js",
   "./static/js/store.js",
@@ -33,6 +34,7 @@ const PRECACHE = [
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
+  "./static/js/ui.js",
   "./static/icons/icon.svg",
   "./static/icons/icon-16.png",
   "./static/icons/icon-32.png",
@@ -81,6 +83,7 @@ const REQUIRED = [
   "./offline.html",
   "./static/css/seclusa-base.css",
   "./static/css/app.css",
+  "./static/css/pro.css",
   "./static/js/theme-boot.js",
   "./static/js/theme.js",
   "./static/js/store.js",
@@ -93,6 +96,7 @@ const REQUIRED = [
   "./static/js/search.js",
   "./static/js/map.js",
   "./static/js/app.js",
+  "./static/js/ui.js",
 ];
 
 self.addEventListener("install", (event) => {
